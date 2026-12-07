@@ -10,51 +10,51 @@
   "results": [
     {
       "config": "shipped",
-      "scale": 0.7,
-      "test_log_loss": 0.6085208924703467,
+      "scale": 0.6,
+      "test_log_loss": 0.6093030082746215,
       "vs_first": -0.0,
       "paired_t": 0.0,
-      "n_test": 22317
+      "n_test": 22383
     },
     {
       "config": "three-stage serve ON",
       "scale": 0.3,
-      "test_log_loss": 0.6136509378884917,
-      "vs_first": 0.005130045418145008,
-      "paired_t": -8.629936363650353,
-      "n_test": 22317
+      "test_log_loss": 0.614216868508791,
+      "vs_first": 0.004913860234169493,
+      "paired_t": -8.003080338528656,
+      "n_test": 22383
     },
     {
       "config": "in-event update OFF",
       "scale": 0.7,
-      "test_log_loss": 0.6101097552809935,
-      "vs_first": 0.0015888628106468163,
-      "paired_t": -5.219335887415461,
-      "n_test": 22317
+      "test_log_loss": 0.6106190789880281,
+      "vs_first": 0.001316070713406704,
+      "paired_t": -4.4499326440668865,
+      "n_test": 22383
     },
     {
       "config": "both of those flipped",
       "scale": 0.4,
-      "test_log_loss": 0.6146676888153687,
-      "vs_first": 0.006146796345022028,
-      "paired_t": -9.800065131223135,
-      "n_test": 22317
+      "test_log_loss": 0.6152147440141088,
+      "vs_first": 0.005911735739487418,
+      "paired_t": -9.210268560814015,
+      "n_test": 22383
     },
     {
       "config": "surface carry-over OFF",
       "scale": 0.85,
-      "test_log_loss": 0.626399848420048,
-      "vs_first": 0.01787895594970134,
-      "paired_t": -13.933843630814279,
-      "n_test": 22317
+      "test_log_loss": 0.6269024675981828,
+      "vs_first": 0.017599459323561422,
+      "paired_t": -13.39559663366127,
+      "n_test": 22383
     },
     {
       "config": "no surface split at all",
       "scale": 0.6,
-      "test_log_loss": 0.612399460233843,
-      "vs_first": 0.003878567763496285,
-      "paired_t": -4.627968250682278,
-      "n_test": 22317
+      "test_log_loss": 0.6126159699298339,
+      "vs_first": 0.0033129616552125497,
+      "paired_t": -3.8860171037544737,
+      "n_test": 22383
     }
   ]
 }

@@ -76,8 +76,8 @@ def build(years=(2024, 2025, 2026)):
             fw = feats.get((m["tid"], m["round"], m["w_id"]), {})
             fl = feats.get((m["tid"], m["round"], m["l_id"]), {})
             rows.append({
-                "mp": mp, "bp": bp, "round": m["round"],
-                "surface": m["tname"], "best_of": o["best_of"],
+                "mp": mp, "bp": bp, "round": m["round"], "year": year,
+                "tname": m["tname"], "best_of": o["best_of"],
                 "wrank": o["wrank"], "lrank": o["lrank"],
                 "den_w": den_at.get(key, (0.0, 0.0))[0],
                 "den_l": den_at.get(key, (0.0, 0.0))[1],

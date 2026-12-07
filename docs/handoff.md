@@ -4,52 +4,55 @@ Tennis match pricing model. Point-based (Barnett–Clarke) with opponent-adjuste
 serve/return ratings, per-player surface and volatility weights, walk-forward
 validated, and measured against the bookmaker's closing line.
 
-**New session: read this, then `data_plan.md`.** `data_plan.md` is the running
+**New session: read this, then `docs/notebook.md`.** That is the running
 lab notebook — every finding, every dead end, in order.
 
-**State on handover (2026-09-16).** **The model did not change today.** No
-refit chain was run; `weights.json`, the `fitted_params` ladder, the
-`fitted_curves` values and `data/market_check.json` are exactly as
-2026-09-15 left them, and the headline is unchanged at **0.60885 on 22,427
-test matches**. What changed is the **confidence band**, the two caches
-underneath it, the tooling around them and the app's trust panel. The band
-was being fitted on inputs a live price never sees: the residual cache
-carried no service-point count, so `confidence.fit` **substituted a
-recent-match count** for "how well measured is this player" and **pinned
-the volatility term to the constant 1**. The score could not reach its own
-top band — HIGH was unreachable, `n = 0` in `confidence_model.json` — and
-the band being measured was not the band a live price computes, which is
-rule 19 one level below where it was written. The **same bug sat one level
-down** in `tools/odds/disagree.py`, whose cache read service points out of
-the shipped `weights.json` — today's numbers, for a match played two years
-ago. Both caches now carry their real inputs (`backtest.walk_forward` takes
-a `book_out` dict; `tools/curves.py build` stores `den` and `form_sd` on
-every row) and **both were rebuilt** — 56,910 rows and 4,966 joined
-matches — with the eight curve values verified **byte-identical**
-afterwards. The band was then re-derived against **surprise** (the loss
-minus the entropy of the model's own price) and came out at **three levels,
-not four**: GOOD / FAIR / LOW are monotone in surprise on both halves of
-the residual cache (**+0.0007 / +0.0068 / +0.0198** out of sample on 14,228
-matches) and, independently, on the closing line (**+0.0132 / +0.0201 /
-+0.0314**) — so the band now sorts both its own target and the market
-deficit, which the band it replaced did not. `thin`, `form_sd` and
-`best_of` were dropped, each with its measured numbers. One finding is
-**measured and ready but NOT shipped**: the model is systematically
-**under-confident over five sets** (−0.0212 surprise against +0.0112 for
-best-of-three), and a per-format `form_scale` (0.70 for best-of-three, 0.50
-for best-of-five) is worth **−0.00028 at t +2.14** on 21,584 held-out
-matches and −0.00144 on the 4,209 best-of-five among them — `form_scale` is
-a scalar on the live pricing path, so it wants its own pass
-(`bo5_scale_note` in `fitted_params.json`). The 2026-09-15 state this
-paragraph used to describe (the age-dependent prior at −0.00175 t +6.94,
-the whole chain rebuilt on it, rules 32 and 33) is in its own section
-below. **Start at Next steps item 0.**
+**State on handover (2026-11-11).** **The model did not change; the data
+did, and three things around it were fixed.** Data now runs through **2026-11-08**
+(Stockholm; Almaty, Brussels, Lyon, Basel, Vienna and the Paris Masters
+are in), and the full chain ran on it with **ALL GATES PASS**: **0.60937
+on 22,379 test matches** (43,303 scorable) against tuned Elo's 0.66350 —
+not comparable to 0.60852 (2026-10-17) or 0.60885 (2026-09-15), because
+the scorable set moved. Every fitted constant refit to the same value
+(`form_scale` 0.70, `form_sd` 0.040, `dens_w` 0.40, calibration OFF at
+slope 1.010), every layer of the path sweep has the same sign and size,
+the eight curves are worth **−0.00530** and all still earn their place,
+the band sorts (GOOD / FAIR / LOW surprise **+0.0014 / +0.0056 /
++0.0178** on 14,342), and the market check is unchanged (2025 +0.01857,
+2024 +0.02012 — the odds files end in 2025). Three fixes, each found on
+the way: **(1) the results refresh was losing data.** A player's page on
+tennisabstract lists only their last ~40–80 matches, and
+`tools/ta/emit.py` rebuilt `data/manual_matches.csv` from the pages
+alone, so every refresh silently dropped whatever had scrolled off them.
+Today's first pass dropped 214 June–August rows and the stats of 205
+more (Wimbledon 62 rows with stats → 22); the 2026-10-17 refresh had
+already lost **105 rows and 164 with stats** the same way, unnoticed and
+**not recoverable** from disk. The emit now **merges** with the existing
+file (`merge_previous`; `refresh.py --fresh` for the old behaviour), and
+the refresh was re-run through it: 1,377 rows, 1,036 with stats.
+**(2) live `matches_28d` meant something else than the fitted one** —
+it counted the current event and counted from today, where `build`
+excludes the event and counts from its start, so a player three rounds
+in read as match-fit live and cold in the residuals (rule 19). Fixed in
+`features.live_workload`, and the workload gate now checks it (216/216).
+**(3) the confidence band never looked at form or layoff when the curves
+were off** (the app's toggle, `use_curves=False`), so a player back from
+six months out read GOOD; and **below 1,500 service points it said
+"assumes the worst" and showed FAIR**. `price.band_workload` now feeds
+the band either way, and `unmeasured` carries 3 (LOW on its own); the
+refit band file is byte-identical, since no fitted row is below the
+floor. The app also no longer drops keystrokes typed fast after Enter.
+Details in "What happened on 2026-10-17 and 2026-11-11" below; the
+2026-09-16 state this paragraph used to describe is in its own section.
+**Start at Next steps item 0.**
 
 ---
 
 ## The headline, and it is not flattering
 
-**The model does NOT beat the market.** Re-run 2026-09-15 on the
+**The model does NOT beat the market.** Re-run 2026-11-11 with identical
+results (the odds files end with 2025, and the walk-forward prices for
+2024–25 do not depend on later data); first run 2026-09-15 on the
 shipped path in its final configuration — 7-day refit cadence, carry cap
 0.08, age multipliers (0.50, 0.85), the age-dependent prior (`prior_mode`
 age, `prior_age` (2, 0)), on the archive refreshed 2026-09-14 —
@@ -67,7 +70,7 @@ and −0.00181 at t +7.17 on the ratings when the two residual caches are
 paired) is the measurement; the market checks are two seasons
 of it, and they are taken **before** the curve layer, which is exactly
 where the gain is not hidden (rule 33). The eight-curve layer, applied
-downstream, is worth −0.0054 on the walk-forward set, so the live gap is
+downstream, is worth −0.0053 on the walk-forward set (2026-11-11), so the live gap is
 roughly **+0.013** in 2025. `tools/odds/m4.py` writes
 `data/market_check.json` (per season: n, model, closing, gap, the buckets
 below), which is what the app's "the model" tab shows; re-run `python3
@@ -97,15 +100,98 @@ closing line (−0.0019 on 555 matches). An
 optimal rescaling of the log-odds closes 2% of the gap (measured at M4); do
 not spend time on calibration layers.
 
+**Nor is the model worth anything as a second opinion beside the closing
+line** (2026-12-07, `tools/odds/blend.py`). The two-term logistic blend
+`a·logit(closing) + b·logit(model)`, fitted on one season and scored on the
+other, gives the model **no positive weight**: b = −0.137 ± 0.123 fitted on
+2024 and −0.052 ± 0.114 fitted on 2025, each within about one standard error
+of zero; pooled over both seasons −0.095 ± 0.084 (95% interval −0.26 to
++0.07, likelihood-ratio p 0.26). Out of sample the blend is **no better**
+than the market alone — +0.00083 (t −1.03) on 2025's 2,388 and +0.00020 (t
+−0.79) on 2024's 2,512, both noise — and no more than re-fitting the market's
+own scale costs (the rescaled market alone is +0.00081 and +0.00037; against
+it the model term is +0.00002 at t −0.05 and −0.00017 at t +1.04). Read the
+sign as zero: given the close, the model's price adds nothing measurable, and
+a small positive weight is not ruled out. So feeding the closing line in did
+not produce a price that beats it. That is the rating-path price before the
+curves, as in M4; the shipped price with the curves (−0.00539 on rolling time
+folds) has not been tried as an input. Whether the model could beat an
+*earlier*, softer price is untested, and the odds files hold no earlier price
+(Known problems; Next steps item 8).
+
 ---
 
 ## Current state
 
-Data runs through the **2026 US Open** (dated 2026-08-31 — the archive
-dates a match by its tournament, rule 14; refreshed 2026-09-14 from
-tennisabstract: 969 reconstructed rows, 782 with full serve stats): 80,150
-main-tour matches plus 104,806 qualifying and Challenger matches that
-supplement the rating fit. The model prices **43,075** of them walk-forward
+**2026-12-07:** weekly refresh, model unchanged. Data now runs through the
+**Davis Cup Finals (dated 2026-11-24)**: 1,419 reconstructed rows (+14, all with
+stats) and serve stats back-filled for 21 rows of the September Davis Cup ties
+(1,105 with stats, was 1,070); the per-event diff against the snapshot found 11
+events gained and **none lost**. Davis Cup venues do not resolve
+(`venues.lookup` → None), exactly as for every Davis Cup tie in the archive,
+so those rows carry no density; not new. The chain ran with **ALL GATES
+PASS**: **0.60906 on 22,383 test matches** (43,355 scorable; Elo 0.66323), not
+comparable to 0.60924 because the set moved. `form_scale` 0.70, `dens_w` 0.40,
+`prior_evidence` 150 survived the write-back; calibration measured 1.019, OFF.
+Path sweep: every layer the same sign and size (carry-over off +0.01760 at t
+−13.40). Curves −0.00539, 4/4 folds, all eight earn their place (`event_gwp`
++0.00097 now edges `entry` +0.00096). Band GOOD / FAIR / LOW surprise +0.0005 /
++0.0047 / +0.0155 on 14,368. Market gap 2025 +0.01841, 2024 +0.02005
+(unchanged: those walk-forward prices do not depend on later data). **The
+market as an input, measured** (the user asked): `tools/odds/blend.py`, see
+the headline section — given the closing line the model gets no positive
+weight (pooled b −0.095 ± 0.084, indistinguishable from zero). **Pinnacle is
+gone from the 2026 odds file** (Known problems). Also
+fixed: the 2026-11-28 refresh had updated none of README, `measurements.md`,
+the hand notes in `fitted_params.json`, the curves note template or the
+explainer; all now lead with today's numbers. And `confidence.MEASURED_DEFICIT`
+(what a price prints as the band's typical deficit to the closing line) was
+copied from `disagree.py bands` as its comment asks — GOOD 0.0132 → 0.0131,
+LOW 0.0314 → 0.0307; the 2026-11-28 chain had printed the same and it was
+not copied — and `confidence.py fit` re-run so `confidence_model.json`
+carries it (only those two numbers changed). The `disagree.py` cache now
+records each row's season (`year`) and names the tournament field `tname`
+(it was stored as `surface`, which nothing read). The app was checked in the
+browser pane (type-and-Enter flow, model tab reads 0.60906 / 22,383, no
+console or server errors): Sinner prices **LOW** because he has not played
+since the 2026 Wimbledon final — his own tennisabstract page, fetched today,
+ends there too, so it is the band reading a five-month layoff, not a feed
+gap. Backups and logs: `cache/before-refresh-20261207/`. The public page was
+rebuilt locally (`../Tennis-site`, not yet committed or pushed) and its 112
+answers checked in the browser against the local ones: all equal. Everything
+written today then went through a review workflow (four reviewers, a skeptic
+per finding): 15 corrections applied, 7 findings refuted; see the notebook.
+
+**2026-11-28:** weekly refresh, model unchanged. Data now runs through the
+**Tour Finals (dated 2026-11-15)**: 1,405 reconstructed rows (+28: Stockholm's
+late rounds and all 15 Tour Finals matches), and no event lost rows
+(the source renamed "Paris" to "Paris Masters", the same 55 matches and the same
+venue). The chain ran with **ALL GATES PASS**: **0.60924 on 22,406 test
+matches** (43,330 scorable; Elo 0.66341), not comparable to 0.60935 because the
+set moved. `form_scale` 0.70, `dens_w` 0.40, `prior_evidence` 150 survived,
+calibration OFF. Curves help 4/4 folds (about −0.005); the band sorts (GOOD / FAIR / LOW
+surprise +0.0005 / +0.0051 / +0.0155); market gap 2025 +0.01841, 2024
++0.02005. Backups and logs are in `cache/before-refresh-20261128/`. The public page was
+rebuilt and pushed (`../Tennis-site` f396732, as of 2026-11-28).
+
+**2026-11-15:** the prior is shrunk by its own evidence (`prior_evidence`
+150, rule 35): the official backtest is **0.60935** on the same 22,379 test
+matches (0.60937 before; Elo 0.66350), and the roster no longer opens with
+two players who have 3 and 25 service points. The app is also public, as a
+static copy in the browser (see "What happened on 2026-11-15").
+
+**2026-11-11:** data runs through **Stockholm, dated 2026-11-08** (the
+archive dates a match by its tournament, rule 14): 1,377 reconstructed
+rows from tennisabstract, 1,036 with full serve stats; 80,604 main-tour
+matches since 2000 plus 104,806 qualifying and Challenger matches. The
+walk prices **43,303** (22,379 test) and `weights.json` rates **2,711**
+players as of 2026-11-11. The rest of this section is the 2026-09-15
+record unless it says otherwise.
+
+Data ran through the **2026 US Open** (dated 2026-08-31; refreshed
+2026-09-14 from tennisabstract: 969 reconstructed rows, 782 with full
+serve stats): 80,150 main-tour matches plus 104,806 qualifying and
+Challenger matches that supplement the rating fit. The model priced **43,075** of them walk-forward
 at the 7-day refit cadence (on the archive before the refresh: 42,997 at 7
 days, 43,003 at 3, 42,901 at 14, 42,838 at 21, 42,169 at 91 — the scorable
 set moves with the archive and the cadence, as it moved from 43,514 to
@@ -113,6 +199,15 @@ set moves with the archive and the cadence, as it moved from 43,514 to
 rates **2,742** players on the five-year window (`weights.json` `overall`,
 rebuilt 2026-09-15; it was 4,555 on the ten-year window `weights.build`
 used to load; the harness always used five, and now both do).
+
+**Official backtest, 2026-11-11** (same path and constants; 20,924 train /
+**22,379 test**, 43,303 scorable): coin flip 0.69315; Elo K=4 0.66350;
+tour-wide single rating 0.61423 (+ calibration 0.61430, +0.00007 at t
+−2.48); per-player surface + form 0.61106; + in-event update 0.60946
+(−0.00160, t +5.26); + air density **0.60937** (−0.00008, t +4.05); +
+calibration 0.60945 (+0.00007, t −3.08 — off); three-stage serve ON
+0.61559 (+0.00622 vs shipped, t −8.94). Beats Elo by 0.0541. The 09-15
+table:
 
 **Official backtest, shipped path end to end** (one walk at the 7-day
 cadence with the age-dependent prior, on the refreshed archive; 20,648
@@ -182,7 +277,10 @@ and `knob_sweep_note` still describe the 2026-09-12 sweeps on the old
 archive (untouched); `carry_cap_note`, `age_hl_note` and `qc_note` record
 91-day-era sweeps that were not re-run and are still the record; the
 weight sweep inside `event_update_note` (w = 0.5 … 4) is the 2026-09-11
-sweep at (0.70, 0.85), never re-run. Refresh a note — re-run `tennis.py
+sweep at (0.70, 0.85), never re-run. **2026-11-11:** `test_log_loss_note`,
+`curves_note` and the `_note` in `fitted_curves.json` (its template is in
+`tools/curves.py write`, so it now survives a refit) lead with today's
+numbers and keep the 09-15 record after them. Refresh a note — re-run `tennis.py
 backtest`, then edit by hand whatever it does not rewrite — before quoting
 it:
 
@@ -202,13 +300,149 @@ it:
 | `dens_w` | 0.40 |
 | `calibration_b` | **1.0 = off** (measured **1.009**; applying it costs +0.00007 at t −3.09; with the flat own prior 1.007, +0.00007 at t −3.68, off; with the tour-average prior at 7 days 1.012 was off too; at 21 days the measured 0.997 was identity and on; the 91-day run's 1.012 had hurt and was off on 2026-09-11) |
 | `news_w` | 1.0 (a prior, not a fit) |
-| `test_matches` / `elo_log_loss` | 22,427 / 0.66280 (writeback since 2026-09-12 late, for the app's model tab) |
-| `scorable_matches` | 43,075 (the walk prices these; 22,427 of them are the test half) |
+| `test_matches` / `elo_log_loss` | 22,379 / 0.66350 on 2026-11-11 (22,427 / 0.66280 on 2026-09-15; writeback since 2026-09-12 late, for the app's model tab) |
+| `scorable_matches` | 43,303 on 2026-11-11 (43,075 on 2026-09-15; the walk prices these; the later half is the test) |
 
 Eight residual curves: `age`, `resid_prior`, `matches_28d`, `event_gwp`,
 `entry`, `form_spw`, `event_sets_lost`, `home`.
 
 ---
+
+## What happened on 2026-11-15
+
+**The roster's top two were a bug.** Looking at the app, the user found the
+list (1500+ filter) starting at 3, and Oliver Ojakaar priced 58.9% against
+Alcaraz. Ojakaar (3 service points in the 270-day window) and Iliyan Radulov
+(25) were ranked first and second: the own/age prior is the long-window
+rating, fitted with `CONTRAST_PW` 20 pseudo-points (near-unshrunk, chosen for
+the surface contrast), so a few lucky old matches became the prior; the age
+ramp doubled it at 22 and under; three points could not pull it back. Rule 4,
+broken since 2026-09-14, invisible because the headline never scores below
+`MIN_PTS` (rule 35).
+
+`weights.PRIOR_EVIDENCE` (`prior_evidence` in `fitted_params.json`,
+`TENNIS_PRIOR_EVIDENCE`) shrinks the prior's deviation by
+`d / (d + prior_evidence)`, d the long window's service points; 0 is the old
+prior exactly (the baseline rebuild reproduced `weights.json` byte for byte).
+`tools/knobsweep.py run prior_evidence`, paired, 7-day cadence: at MIN_PTS
+300 (who it is for; 48,288 matches) 150 is **-0.00046 at t +2.60** on test
+and -0.00061 at t +3.47 on train; at the headline 1,500 the sweep showed a
+test-only +0.00023 (t -2.00, train flat) with `form_scale` refitting to
+0.60, but the official backtest after the refit chain, shipped path end to
+end, is 0.60935 against 0.60937. 150 ships (smallest value, highest test t;
+the orders disagree inside the plateau, rule 32). Ojakaar is now 0.680 /
+0.388, Radulov 0.648 / 0.395. The sweep caches are in
+`tools/_knobsweep/prior_evidence` (MIN_PTS 1500) and
+`tools/_knobsweep/prior_evidence_minpts300`; the files the chain overwrote
+are in `cache/before-prior-evidence-20261115/`.
+
+The first refit chain then **dropped the knob** (rule 7, again):
+`backtest.py` writes `fitted_params.json` back from a fresh dict of the keys
+it knows, `prior_evidence` was not one, so every step after the backtest ran
+on the old prior and the final gate failed -- harness derivation against the
+shipped `weights.json`, overall serve off by 0.19. The gate did its job.
+`prior_evidence` is in the write-back now and the chain was re-run. **Any new
+`fitted_params` knob must be added to that dict**, or the next refit loses it.
+
+**The roster's rank** was the place among ALL rated players, so a filter
+left gaps; `app._ranks` ranks among the rows shown, and a thin player found
+by name shows "–".
+
+**Public, at the user's request.** https://onnipackalen.github.io/tennis/ is
+the app with no server: `tools/build_site.py` loads the State as `app.py`
+does, asks every route ~110 questions so the modules fill their caches,
+pickles the State and those caches (`state.pkl.gz`, ~7 MB) and ships the
+code (`model.json`); in the browser, Pyodide restores them and
+`tools/site/web_boot.py` answers the page's `/api/...` calls with
+`app.ROUTES` -- the same functions, so the "computes nothing of its own" rule
+holds. Its answers are checked against the local ones
+(`cache/tennis-site-golden.json`, 112 questions). It is read-only (POST answers
+an error), credits the sources and states the share-alike licence on the
+page and in its README. The user chose this knowing the app was local-only
+by design ("Binding to 0.0.0.0 would be republishing it"): the code repo
+still holds no data; the site repo `onnipackalen/tennis` does. Rebuild it
+after each refit: `python3 tools/build_site.py`, then commit and push in
+`../Tennis-site`.
+
+## What happened on 2026-10-17 and 2026-11-11
+
+**2026-10-17 — published.** The code went public as
+`onnipackalen/serve-and-return` (MIT; `NOTICE` explains why no data
+ships: the archive is CC BY-NC-SA and share-alike reaches derived
+per-player and per-match sets, so `weights.json`, `tools/residuals.json`,
+`data/*`, the scraped pages, the odds workbooks and the weather cache are
+ignored **by path**). A fresh clone has no data, so `load.require_data`
+/ `NoData` stop every entry point with instructions instead of a stack
+trace or an empty model, and `load.DATA_DIR` is anchored to the file
+(`TENNIS_DATA` overrides). `tools/ta/build.py` derives `CUT` from the
+last archive date with **usable stats**, because the mirror froze
+mid-Roland Garros with all 127 matches stat-less. Refreshed to
+2026-10-07 and rebuilt: 0.60852 on 22,317 (43,120 scorable), Elo
+0.66254. **Not noticed then:** that refresh lost 105 rows (164 with
+stats) — see below.
+
+**2026-11-11 — refreshed to 2026-11-08, and three fixes.**
+
+1. **The refresh was deleting history.** `update.py` → `tools/ta/refresh.py`
+   → `emit.main_emit` wrote `data/manual_matches.csv` from the cached
+   player pages alone. A page carries only the player's most recent
+   ~40–80 matches (Sinner's runs 2026-03-27 to 07-12, Alcaraz's 03-14 to
+   11-07), so each refresh drops whatever has scrolled off. Diffed against
+   the snapshot in `cache/logs/before_2026-11-11/`: 214 rows gone, 205
+   more lost their stats, no row corrected; Shanghai had been renamed
+   "Shanghai Masters" at the source. **Fix:** `emit.merge_previous` —
+   keyed on (date, round, winner, loser), never on the event name; keeps
+   rows the pages no longer show, prefers the version with stats (the
+   newer when both have them), carries a source rename to the whole event,
+   fills blank seed/entry codes; idempotent (verified by running it
+   twice). `refresh.py --fresh` rebuilds from the pages alone, for when the
+   reconstruction itself changes. Result: 1,377 rows, 1,036 with stats,
+   0 duplicate keys, one id per event, `update.py --check` VERIFY PASS. The
+   rows the 2026-10-17 refresh lost (969 → 864 through the US Open; 782 →
+   618 with stats) are gone from every copy on disk.
+2. **Live `matches_28d` ≠ fitted `matches_28d`.** Found by the catch-up
+   review. `build` counts matches at *other* events in the 28 days before
+   *this event started*; `live_workload` counted every match in the 28
+   days before *today*, this event's included. The live value fed both
+   the `matches_28d` curve and the band's `cold` term. Now computed the
+   build way (ref = the current event's start date when the player has a
+   run there, else today), and `features._gate` asserts agreement:
+   **216/216**. This changes live prices mid-event, not any measured
+   number (the harness always used `build`).
+3. **The band with the curves off, and below the floor.** With the
+   curves off, `report` and `app._confidence` scored nobody cold and
+   nobody returning (GOOD for a six-month layoff); `price.band_workload`
+   now reads `live_workload` directly when there is no curve detail.
+   Below 1,500 service points every page said the band "assumes the
+   worst" while `score` added 2 (FAIR); it adds 3 now, and the CLI labels
+   the price unmeasured. `confidence.py fit` re-run: byte-identical.
+4. **Smaller.** The app's search box cleared itself after a network
+   round-trip, eating keystrokes typed straight after Enter, and a second
+   Enter could race the first: now one Enter at a time, clearing only the
+   picked name. `renderNews` threw when a newer player page replaced its
+   box mid-load. README: the sample output (serve 0.7199, 61.0%) matched
+   no code path — even October's weights print 0.7715 / 69.0% — and
+   "Scored on 43,120" was the priced set, not the 22,317 the headline is
+   scored on; both fixed. Doc pointers to `data_plan.md` / `HANDOFF.md`
+   updated to `docs/notebook.md` / `docs/handoff.md` (the dated notebook
+   text keeps the old names). `fitted_curves.json`'s note template
+   updated in `tools/curves.py` so a refit stops writing 09-15 numbers.
+
+The chain (`cache/logs/chain_2026-11-11.log`, gitignored, with
+`update_2026-11-11.log`, `rebuild_merge_2026-11-11.log` and the before
+snapshot): weights 2,711 rated · gate PASS · backtest 0.60937 / 22,379 ·
+pathsweep carry-over off +0.01785 (t −13.96), no surface split +0.00362
+(−4.35), event update off +0.00157 (−5.18), three-stage on +0.00514
+(−8.66), both +0.00613 (−9.79) · curves −0.00530, LOO entry +0.00100,
+event_gwp +0.00092, age +0.00084, resid_prior +0.00084, matches_28d
++0.00080, event_sets_lost +0.00026, form_spw +0.00024, home +0.00013 ·
+band +0.0014 / +0.0056 / +0.0178 (n 3,070 / 10,060 / 1,212) · deficits
+re-measured identical · m4 unchanged · **ALL GATES PASS**.
+
+The catch-up review that found (2) and (3) was cut off by a usage limit:
+of six subsystem readers only the confidence reader finished. The
+estimator, pricing, curves, data and app/tools code has not had the same
+read.
 
 ## What happened on 2026-09-16
 
@@ -1008,7 +1242,7 @@ data/sackmann/atp/*.csv + data/manual_matches.csv (tools/ta/: results, seeds, en
 | `features.py` | workload / curve inputs; `live_workload` for a price today (reads `data/player_traits.json` for `resid_prior`; takes `entry` from the flag, the app, or an archive row at the event — which the reconstructed feed carries since 2026-09-14, so only a player's first match at an event needs the flag) |
 | `data/player_traits.json` | per-player traits (384 players), written by `tools/curves.py write`: `resid_prior` (the live source of the seventh curve's input) plus `resid_365` and `surf`, supplied live but rejected as curves |
 | `data/market_check.json` | the closing-line check per season (2025, 2024: n, model, closing, gap, buckets by how far model and closing differ), written by `tools/odds/m4.py`, read by the app's model tab |
-| `confidence.py` | how much to trust one price — **rewritten 2026-09-16**: `features` / `score` / `BANDS` (three levels) / `MEASURED_DEFICIT` / `fit`, fitted against **surprise** on the same inputs a live price feeds it (rule 19), with the deficit kept as the check. `fit` writes `confidence_model.json`, which since 2026-09-16 also stores the **surprise** per band and the deficits alongside the log loss and accuracy |
+| `confidence.py` | how much to trust one price — **rewritten 2026-09-16**: `features` / `score` / `BANDS` (three levels) / `MEASURED_DEFICIT` / `fit`, fitted against **surprise** on the same inputs a live price feeds it (rule 19; `matches_28d` made identical live and fitted on 2026-11-11, and `price.band_workload` feeds it whether or not the curves ran), with the deficit kept as the check. `fit` writes `confidence_model.json`, which since 2026-09-16 also stores the **surprise** per band and the deficits alongside the log loss and accuracy |
 | `tools/pathsweep.py` | **one knob of the shipped path, paired, in one walk** (`all`, `event_w`, `carry`) |
 | `tools/knobsweep.py` | **a chosen constant, one walk per value in a subprocess, paired on the intersection** (`run <knob> <values…>`, `compare <knob>`; knobs `surface_hl`, `long_years`, `carry_cap`, `refit_days`, `age_knots`, since 2026-09-14 `prior_mode`, `prior_weight`, and since 2026-09-15 `prior_age`; cache in `tools/_knobsweep/`). Since 2026-09-15 `compare` always reports **both halves** and tags a value that wins on test but not on train `TEST ONLY -- flag` (rule 32); the shipped baseline is read from the modules, so an adopted value is the baseline of the next sweep |
 | `tools/traitsweep.py` | **`TRAIT_K` × `TRAIT_MIN` on the residual cache, paired, no walk** (new 2026-09-14; the grid, or explicit `K,MIN` pairs; re-annotates the cached rows, refits the eight curves per fold, scores the shipped application at k=1; ~10 s a value) |
@@ -1016,11 +1250,11 @@ data/sackmann/atp/*.csv + data/manual_matches.csv (tools/ta/: results, seeds, en
 | `tools/agehl.py` | age half-life configs, paired |
 | `tools/qcthin.py` | the supplement at the thin-player threshold |
 | `tools/curves.py` | residual cache, curve fits, `antisym`, `add` (forward selection onto the shipped set), `loo`, `reliability` (split-half, rule 17), `write` (curves + `data/player_traits.json`); `--k=` on `loo`/`write`. Since 2026-09-16 `build` reads the pricing block through `walk_forward(book_out=…)` and stores **`den`** (the service points behind that player's rating as of that match) and **`form_sd`** on every cache row — before that the cache had neither, and the confidence band was fitted on proxies for both |
-| `tools/odds/` | odds join, `m4.py` vs closing line (writes `data/market_check.json`), `disagree.py`. Since 2026-09-16 the `disagree.py` cache carries **match-time** service points (`den_w` / `den_l`, read from `walk_forward(book_out=…)`) instead of reading them out of the shipped `weights.json` — today's numbers for a two-year-old match, which had been putting well-measured players in the thin bucket; its **`bands`** command (added 2026-09-15, run by the chain) iterates the shipped `confidence.BANDS` and re-measures `MEASURED_DEFICIT` |
+| `tools/odds/` | odds join, `m4.py` vs closing line (writes `data/market_check.json`), `disagree.py`. Since 2026-09-16 the `disagree.py` cache carries **match-time** service points (`den_w` / `den_l`, read from `walk_forward(book_out=…)`) instead of reading them out of the shipped `weights.json` — today's numbers for a two-year-old match, which had been putting well-measured players in the thin bucket; its **`bands`** command (added 2026-09-15, run by the chain) iterates the shipped `confidence.BANDS` and prints the re-measured deficits beside `MEASURED_DEFICIT`, a literal in `confidence.py` that is copied by hand when they differ (2026-11-11: identical; 2026-12-07: copied, GOOD 0.0131, LOW 0.0307 — **check the "new dict" line after every chain**). Since 2026-12-07 each cache row carries its season (`year`), and `blend.py` fits the closing-line + model blend on one season and scores the other |
 | `update.py` | the weekly refresh (rule 30): the mirror (dead since 2026-05-25 — a no-op), results from tennisabstract via `tools/ta/`, the weather cache, provenance re-verified (`VERIFY PASS`) |
 | `tools/ta/` | `refresh.py` fetches the player pages and rebuilds `data/manual_matches.csv` (`--rebuild-only` re-emits from the cache); `build.py` parses the result cells — since 2026-09-14 `prefix_of` keeps the draw prefix (digits → seed, letters → entry code) and `split_result_full` carries both sides'; `emit.py` fills `winner_seed` / `winner_entry` / `loser_seed` / `loser_entry` |
 | `tools/inevent.py`, `tools/combo.py`, `tools/twostage.py` | the single-number-model tools; superseded by `pathsweep`, kept with their caveats in the docstrings |
-| `data_plan.md` | the lab notebook |
+| `docs/notebook.md` | the lab notebook (was `data_plan.md`) |
 
 ---
 
@@ -1115,6 +1349,21 @@ data/sackmann/atp/*.csv + data/manual_matches.csv (tools/ta/: results, seeds, en
     still ships — the market gap and the totals path see a gain the curves
     hide, and a model that needs less correction is the point — but "the
     price moved" would have been false.
+34. **A refresh that reports only what it added cannot notice what it
+    lost.** The tennisabstract rebuild wrote a perfect file from pages
+    that only list recent matches, so each run silently dropped what had
+    scrolled off — 105 rows on 2026-10-17, unseen for a month. Snapshot
+    the data before a refresh and diff the per-event counts after; a
+    derived file is merged into, never regenerated from a partial source.
+
+35. **A prior is a per-player value too (rule 4), and the harness cannot see
+    the players it decides.** The own prior reused a long-window fit chosen
+    to be near-unshrunk (`CONTRAST_PW` 20, for the surface contrast); the age
+    ramp doubled it; and a player with 3 recent service points stood first
+    in the roster for two months. No measurement caught it because the
+    headline never scores below `MIN_PTS` (rule 13). After a rating change,
+    read the TOP of the roster and the thinnest players' prices, not only
+    the log loss (`prior_evidence`, 2026-11-15).
 
 ---
 
@@ -1458,8 +1707,9 @@ the **thinner** of two players now runs 1,501 to 6,978 with a 99th
 percentile of 5,934, so "well measured" almost never fired. That is the
 second reason HIGH was unreachable. What remains in its place is **not a
 fitted claim but a floor**: below 1,500 points the harness never scores a
-match, so a live price there gets +2 on the score and is labelled
-unmeasured.
+match, so a live price there gets +3 on the score — LOW on its own — and
+the command line labels it unmeasured (since 2026-11-11; it was +2, which
+put a thin, match-fit pair in FAIR beside FAIR's measured numbers).
 
 **The band that ships — THREE levels, not four:**
 
@@ -1560,23 +1810,51 @@ there are still none.
   rescan every per-player history for every match; they are off by default,
   so `tools/curves.py build` is now ~2 min. Turn them on only to re-measure
   a rejected candidate.
+- **105 reconstructed rows of June–August 2026 are lost** (164 with
+  stats), dropped by the 2026-10-17 refresh before `emit.merge_previous`
+  existed; no copy on disk has them. Roland Garros went 118 → 72 rows.
+  Recoverable only by re-scraping (tournament pages, or the archive if
+  the mirror ever moves again) — Next steps item 1.
 - **Roland Garros 2026 has no serve stats** (118 rows, 0 with stats in the
-  2026-09-14 refresh; confirmed absent at the source). The US Open 2026 had
+  2026-09-14 refresh; confirmed absent at the source; 72 rows since the
+  loss above). The US Open 2026 had
   none either until that refresh brought 91 of its 127 rows with stats.
   The in-event update has nothing to bank at an event without stats and
   the price says so.
 - **The confidence band's term below 1,500 service points is a floor, not
   a measurement.** The harness never scores a match where either player is
   under `MIN_PTS`, so there is no held-out evidence about those matches at
-  all: the `unmeasured` term is +2 on the score by assumption, chosen to
-  err in the only safe direction, and it is the one part of the band that
-  was not fitted. Above 1,500 points the service-point count does not sort
+  all: the `unmeasured` term is +3 on the score — LOW on its own — by
+  assumption, chosen to err in the only safe direction (it was +2, i.e.
+  FAIR, until 2026-11-11), and it is the one part of the band that was
+  not fitted. Above 1,500 points the service-point count does not sort
   the surprise (+0.0120 / −0.0016 / +0.0134) and no longer moves the band.
+- **Pinnacle is gone from the 2026 odds file.** tennis-data.co.uk's
+  `2026.xlsx` has a Pinnacle price (`PSW`/`PSL`) on **71 of 2,023** matches,
+  against 2,534 of 2,644 in 2025 and 2,691 of 2,703 in 2024; the Betfair
+  Exchange price (`BFEW`/`BFEL`) appears instead (from 2025-08-17: 651 in
+  2025, **1,919** in 2026). Pinnacle thins from October 2025 and its last
+  2026 price is on 2026-01-13 — Pinnacle closed its public API on 2025-07-23
+  (its own API docs; football-data.co.uk, the sister site, says the same),
+  which is the likely cause, though tennis-data does not say so. So M4
+  cannot be run on Pinnacle for 2026: the 2026 benchmark has to be the
+  exchange (or the bookmaker average). Today `m4.py`, `disagree.py` (and so
+  `blend.py`) and `join.py` keep only rows with `psw`/`psl`;
+  `load_odds.load_season` already carries the average (`avgw`/`avgl`) but not
+  the exchange. The copy on disk ends 2026-08-29 (downloaded 2026-09-08; the
+  site said "Data Updated: 22nd November 2026" on 2026-12-07). Every file
+  carries **one price per bookmaker per match** — tennis-data's notes say the
+  odds "generally represent the most recent before play starts", so in effect
+  closing prices — with no opening line, no timestamp, no line movement, and
+  main tour only (no Challengers or qualifying). Its terms are personal use
+  only.
 - **`sim` excludes the curves.** `price` and `sim` differ by the curve amount.
 - **Sackmann's repos are deleted**; the mirror is frozen at 2026-05-25
   (`update.py` still tries it: a no-op); results after come from
-  tennisabstract via `tools/ta/` (373/373 exact; 969 rows as of
-  2026-09-14, refreshed weekly).
+  tennisabstract via `tools/ta/` (373/373 exact; 1,377 rows as of
+  2026-11-11, refreshed weekly). A page only lists a player's recent
+  matches, so the rebuild **merges** with the existing CSV — never run
+  `refresh.py --fresh` without a reason and a backup.
 - **Entry type is known only once a player has played at the event.**
   The reconstructed feed carries the draw prefix since 2026-09-14 (341 of
   969 rows with a code), so the `entry` curve applies from a player's second
@@ -1601,7 +1879,13 @@ there are still none.
    both-ways check. `bo5_scale_note` in `fitted_params.json`.
 1. **Refresh weekly.** `python3 update.py` then `sh tools/refit_chain.sh`
    — the 7-day cadence is a commitment (rule 30): the headline assumes the
-   shipped ratings are never staler than a week. If the feed ever supports
+   shipped ratings are never staler than a week. **The 2026-11-11 refresh
+   was five weeks late**, which is exactly what rule 30 warns about.
+   Snapshot `data/manual_matches.csv` before each run and diff the
+   per-event counts after (the emit prints them): a refresh that loses
+   rows is the failure that went unseen for a month. And **recover the
+   105 lost June–August rows** (Known problems) if a source turns up —
+   164 stat rows of recent matches is real rating evidence. If the feed ever supports
    it, 3 days is measured (−0.00023 at t +5.38 against 7, on the archive
    before the refresh) and one refit chain away: `refit_days` in
    `fitted_params.json` (or `TENNIS_REFIT_DAYS=3`), then the chain.
@@ -1621,8 +1905,35 @@ there are still none.
    where the rating-layer gain is **not** hidden by the curves.
 5. **Fit `news_w`** from `data/news_applied.jsonl` once a few hundred
    matches carry news.
-6. **Or accept it as a study.** Beating tuned Elo by 0.0540 nats on the
+6. **Or accept it as a study.** Beating tuned Elo by 0.0541 nats on the
    same matches is a real result.
+7. **Finish the catch-up review** of 2026-11-11: five of six subsystem
+   reads (estimator, pricing, curves, data, app/tools) did not complete.
+   The one that did found two live-path bugs.
+
+8. **Re-base the market check for 2026 on the Betfair Exchange** (Known
+   problems: Pinnacle is gone from the 2026 file). Download the current
+   `2026.xlsx` (the copy on disk ends 2026-08-29), teach `load_odds` to read
+   `BFEW`/`BFEL` beside `PSW`/`PSL`, measure exchange vs Pinnacle on the 568
+   matches of 2025 that carry a usable price from both (651 carry the
+   exchange price; 569 also have a Pinnacle cell, one of them 0/0), so the
+   two benchmarks can be compared, then run `m4.py 2026` on the exchange.
+   Half a day. (What `BFE` is exactly — back price or last traded, before or
+   after commission — is not stated in the tennis notes; check before
+   treating it as Pinnacle's equal.) The same files cannot answer "can the
+   model beat the price you can actually bet": they hold closing prices
+   only. That needs timestamped pre-match prices, opening and intermediate.
+   Sources, checked 2026-12-07: **Betfair's historical exchange data**
+   (historicdata.betfair.com; tennis from 2016; the Basic tier is free and
+   carries the last traded price once a minute, enough to compare an early
+   price with the close; finer tiers are paid and need an account) — about
+   3–5 days to download, parse and join on date and names, no fee; **The
+   Odds API** (snapshots from mid-2020, paid plans, Grand Slams / 1000s /
+   500s only); OddsPortal has opening odds and moves on its match pages but
+   its terms forbid scraping. Pinnacle's API is closed to the public. The
+   2026-12-07 blend sets the expectation: given the closing line the model's
+   weight is indistinguishable from zero, so any edge would have to come
+   from prices set *before* the market settles — untested.
 
 Deliberately *not* next: more scalar Tier-2 features, and re-measuring
 anything with a tool that prices the single-number model —
@@ -1660,6 +1971,7 @@ python3 tools/curves.py loo && python3 tools/curves.py write   # write also refr
 python3 tools/curves.py antisym --logit matches_28d event_gwp event_sets_lost home age form_spw resid_prior entry
 python3 confidence.py fit
 python3 tools/odds/m4.py 2025           # vs the closing line; writes data/market_check.json for the app's model tab (also 2024)
+python3 tools/odds/blend.py             # does the model add anything to the closing line? fit on one season, score the other (reads the disagree.py cache; rebuild it with disagree.py build)
 python3 update.py                       # the weekly refresh (rule 30): mirror (dead, a no-op) + tennisabstract results incl. seeds and entry codes + weather; ends with VERIFY PASS
 sh tools/refit_chain.sh /tmp/chain.log  # then the whole chain in order (~25 min at 7 days uncontended, ~1.5 h with other walks alongside); the log ends with ALL GATES PASS and == DONE
 ```

@@ -50,6 +50,10 @@ def main():
                     help="how far down the rankings to seed the crawl")
     ap.add_argument("--rebuild-only", action="store_true",
                     help="skip the network; re-emit from cached pages")
+    ap.add_argument("--fresh", action="store_true",
+                    help="rebuild from the pages alone, discarding rows "
+                         "they no longer show (default: merge with the "
+                         "existing CSV -- pages only list recent matches)")
     a = ap.parse_args()
 
     os.chdir(ROOT)
@@ -71,7 +75,7 @@ def main():
         expand_lib.close(get)
 
     import emit
-    emit.main_emit()
+    emit.main_emit(keep=not a.fresh)
     print("\nnow run:  python3 tennis.py gates && python3 tennis.py fit")
 
 

@@ -10,7 +10,7 @@ Two distinct claims, and they deserve different priors:
           so it is estimable.
 
   H2H     "this player just owns that guy"
-          data_plan.md predicts near-zero once ability is controlled.  It
+          docs/notebook.md predicts near-zero once ability is controlled.  It
           is the first thing every commentator reaches for, which is
           exactly why the market overweights it.  Built here so it can be
           MEASURED rather than argued about -- see backtest.py.

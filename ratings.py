@@ -14,7 +14,7 @@ Gates:
   3. CALIBRATION fitted half-life beats a flat career average on held-out
                 log loss.  (needs real data -- see backtest.py)
 
-Design notes, all from data_plan.md:
+Design notes, all from docs/notebook.md:
   * decay weights the COUNTS, not match-level percentages
   * decay runs on CALENDAR days, so an injured player's rating goes stale
   * two timescales, because "how good is he" and "how is he playing" are

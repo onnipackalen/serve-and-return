@@ -100,8 +100,17 @@ def tightness(p):
 
 
 def score(f):
-    """Raw penalty; higher means expect a bigger error."""
-    return f["cold"] + 2 * f["comeback"] + 2 * f["unmeasured"]
+    """Raw penalty; higher means expect a bigger error.
+
+    `unmeasured` carries 3, the LOW threshold on its own: below 1,500
+    service points the harness never scored a match, so the band reports
+    the worst level it has instead of borrowing FAIR's measured numbers.
+    Until 2026-11-11 it carried 2, which put a thin but match-fit pair in
+    FAIR while the app, the handoff and the explainer all said the band
+    assumed the worst.  No fitted number moves: every row the band is
+    fitted on clears the floor.
+    """
+    return f["cold"] + 2 * f["comeback"] + 3 * f["unmeasured"]
 
 
 # THREE levels, not four.  The fourth claimed a resolution the data does not
@@ -118,8 +127,12 @@ BANDS = [(0, 0, "GOOD"), (1, 2, "FAIR"), (3, 99, "LOW")]
 # level carried +0.0232, worse than its middle two -- because the
 # best-measured matches are also the ones the market prices hardest, so a
 # deficit cannot separate "the model is bad here" from "the market is
-# unusually good here".  The chain re-measures these now.
-MEASURED_DEFICIT = {"GOOD": 0.0132, "FAIR": 0.0201, "LOW": 0.0314}
+# unusually good here".  The chain re-measures them (`disagree.py bands`
+# prints a "new dict" beside these); copy it here by hand when it differs.
+# 2026-11-11: re-measured identical.  2026-12-07: GOOD 0.0132 -> 0.0131 and
+# LOW 0.0314 -> 0.0307 (996 / 3,518 / 452 matches); the 2026-11-28 chain had
+# printed the same new dict and it was not copied.
+MEASURED_DEFICIT = {"GOOD": 0.0131, "FAIR": 0.0201, "LOW": 0.0307}
 
 
 def band(f):

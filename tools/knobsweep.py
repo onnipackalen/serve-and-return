@@ -8,6 +8,7 @@
     python3 tools/knobsweep.py run prior_mode own
     TENNIS_PRIOR_MODE=own python3 tools/knobsweep.py run prior_weight 100 300 600
     TENNIS_PRIOR_MODE=age python3 tools/knobsweep.py run prior_age 1,0 0.5,0 0,0
+    TENNIS_MIN_PTS=300 python3 tools/knobsweep.py run prior_evidence 150 500 1500
     python3 tools/knobsweep.py compare surface_hl
 
 Each value is a full walk-forward in its own subprocess (the constants are
@@ -52,6 +53,7 @@ def _shipped():
         "prior_mode": ("TENNIS_PRIOR_MODE", W.PRIOR_MODE),
         "prior_weight": ("TENNIS_PRIOR_WEIGHT", f"{W.PRIOR_WEIGHT:g}"),
         "prior_age": ("TENNIS_PRIOR_AGE", ",".join(f"{x:g}" for x in W.PRIOR_AGE)),
+        "prior_evidence": ("TENNIS_PRIOR_EVIDENCE", f"{W.PRIOR_EVIDENCE:g}"),
     }
 
 

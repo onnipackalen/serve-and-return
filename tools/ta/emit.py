@@ -86,7 +86,79 @@ def row_for(date, tname, rnd, wname, lname, wrow, lrow, ids, wc, lc):
     return r
 
 
-def main_emit():
+def _key(r):
+    # one player cannot play two events in one week, so the event name is
+    # not needed -- and it must not be, because the site renames events
+    # after the fact ("Shanghai" became "Shanghai Masters" in 2026-11)
+    return (r["tourney_date"], r["round"], r["winner_name"], r["loser_name"])
+
+
+def merge_previous(rows, path):
+    """Union of this build and the file already on disk.
+
+    A player page lists only that player's recent matches, so a rebuild
+    from freshly fetched pages silently loses everything that has scrolled
+    off them: on 2026-11-11 a plain rebuild dropped 214 June-August rows
+    and the serve stats of 205 more (Wimbledon 62 rows with stats -> 22).
+    So nothing already reconstructed is thrown away:
+      - a row the pages no longer show is kept as it was
+      - a row both have keeps whichever version carries serve stats, the
+        new one when both do (the newest reconstruction wins)
+      - an event the site has renamed takes its new name and id
+      - blank seed / entry codes are filled from the other version
+    Start from an empty file (refresh.py --fresh) to rebuild from the pages
+    alone, e.g. after changing the reconstruction itself.
+    """
+    has = lambda r: r["w_svpt"] != ""
+    old = list(csv.DictReader(open(path, encoding="utf-8")))
+
+    # this build can list one match twice under two names; keep the one
+    # with stats, else the one under the name the rest of the event uses
+    size = {}
+    for r in rows:
+        e = (r["tourney_date"], r["tourney_name"])
+        size[e] = size.get(e, 0) + 1
+    rank = lambda r: (has(r), size[(r["tourney_date"], r["tourney_name"])])
+    by = {}
+    for r in rows:
+        k = _key(r)
+        if k not in by or rank(r) > rank(by[k]):
+            by[k] = r
+
+    # renames, learned from matches present under both names
+    rename, ident = {}, {}
+    for r in by.values():
+        ident[(r["tourney_date"], r["tourney_name"])] = r["tourney_id"]
+    for o in old:
+        n = by.get(_key(o))
+        if n and n["tourney_name"] != o["tourney_name"]:
+            rename[(o["tourney_date"], o["tourney_name"])] = n["tourney_name"]
+
+    kept = restored = 0
+    for o in old:
+        o = {c: o.get(c, "") for c in COLUMNS}
+        nm = rename.get((o["tourney_date"], o["tourney_name"]))
+        if nm:
+            o["tourney_name"] = nm
+            o["tourney_id"] = ident.get((o["tourney_date"], nm), o["tourney_id"])
+        k = _key(o)
+        n = by.get(k)
+        if n is None:
+            by[k] = o
+            kept += 1
+            continue
+        better, other = (o, n) if (has(o) and not has(n)) else (n, o)
+        if better is o:
+            restored += 1
+            o["tourney_name"], o["tourney_id"] = n["tourney_name"], n["tourney_id"]
+        for c in ("winner_seed", "winner_entry", "loser_seed", "loser_entry"):
+            if not better[c]:
+                better[c] = other[c]
+        by[k] = better
+    return list(by.values()), kept, restored
+
+
+def main_emit(keep=True):
     sides, ids, _stats = main()
     rows = []
     full = result_only = dr_bad = no_id = 0
@@ -129,6 +201,12 @@ def main_emit():
                 r[f"{who}_{k}"] = own or seen
         rows.append(r)
 
+    kept = restored = 0
+    if keep and os.path.exists(OUT):
+        rows, kept, restored = merge_previous(rows, OUT)
+        full = sum(1 for r in rows if r["w_svpt"] != "")
+        result_only = len(rows) - full
+
     rows.sort(key=lambda r: (r["tourney_date"], r["tourney_name"], r["round"]))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", newline="", encoding="utf-8") as fh:
@@ -137,6 +215,9 @@ def main_emit():
         w.writerows(rows)
 
     print(f"\nwrote {len(rows)} matches to {OUT}")
+    if keep:
+        print(f"  kept from the previous file, gone from the pages now : {kept}")
+        print(f"  serve stats kept from the previous file              : {restored}")
     print(f"  with full serve stats (train the ratings) : {full}")
     print(f"  result only (source has no stats yet)     : {result_only}")
     print(f"  dropped stats on DR disagreement          : {dr_bad}")

@@ -251,6 +251,18 @@ def _headline():
     return h
 
 
+def _ranks(rows):
+    """pid -> rank by rating among THESE rows.
+
+    The roster's own rank counts every rated player, so with the 1500-point
+    filter on, the list began at 3: the two players above Sinner were hidden
+    (2026-11-15; they were also rated there by mistake, see weights.py
+    PRIOR_EVIDENCE).  A rank is now a place among the players shown, and a
+    thin player found by name has none."""
+    return {r["id"]: i for i, r in
+            enumerate(sorted(rows, key=lambda r: -r["p_vs_avg"]), 1)}
+
+
 def api_players(q):
     """The roster, filtered and sorted.  All of it is already in memory."""
     query = (q.get("q", [""])[0] or "").strip()
@@ -268,7 +280,9 @@ def api_players(q):
                          limit=limit)
         order = {h["id"]: i for i, h in enumerate(hits)}
         why = {h["id"]: h["why"] for h in hits}
-        rows = [dict(r, why=why.get(r["id"]), thin=r["pts"] < min_pts)
+        rank = _ranks([r for r in STATE.roster if r["pts"] >= min_pts])
+        rows = [dict(r, why=why.get(r["id"]), thin=r["pts"] < min_pts,
+                     rank=rank.get(r["id"]))
                 for r in STATE.roster if r["id"] in order]
         rows.sort(key=lambda r: order[r["id"]])
         return {"n": len(rows), "rows": rows[:limit]}
@@ -276,6 +290,8 @@ def api_players(q):
     rows = [r for r in STATE.roster if r["pts"] >= min_pts]
     if surface:
         rows = [r for r in rows if surface in r["surfaces"]]
+    rank = _ranks(rows)
+    rows = [dict(r, rank=rank[r["id"]]) for r in rows]
     key = {"name": lambda r: r["name"],
            "serve": lambda r: -r["serve"],
            "ret": lambda r: -r["ret"],
@@ -442,7 +458,8 @@ def api_price(q):
                                for k, v in ev.items()]
     if r.get("stage_serve") and r["stage_serve"][0] is not None:
         out["stage_serve"] = list(r["stage_serve"])
-    out["confidence"] = _confidence(r, detail)
+    out["confidence"] = _confidence(r, detail, a_id, b_id, book.asof,
+                                    tournament)
     # a bookmaker's odds, if typed: compared with the call, never used in it
     mk = P.market_view(r["p_a"], q.get("odds_a", [""])[0], q.get("odds_b", [""])[0])
     if mk:
@@ -453,23 +470,21 @@ def api_price(q):
     return out
 
 
-def _confidence(r, detail):
+def _confidence(r, detail, a_id, b_id, asof, tournament):
     """How much to trust this one price -- confidence.py, unchanged."""
     try:
         import confidence as C
     except Exception:                                          # noqa: BLE001
         return None
     min_pts = min(r["a"][2], r["b"][2])
-    m28, cb = 99, 0
-    if detail:
-        wa, wb, _aa, _ab = detail
-        m28 = min(wa["matches_28d"], wb["matches_28d"])
-        cb = (wa.get("comeback") or 0) + (wb.get("comeback") or 0)
+    m28, cb = P.band_workload(a_id, b_id, asof, tournament, detail)
     f = C.features(min_pts, m28, cb)
     bnd = C.band(f)
-    # the deficit against the market no longer sorts by band (see
-    # confidence.py); the realised log loss does, and confidence.py fit
-    # refreshes it on every chain, so the page shows both and says which
+    # the band's own measurement is surprise (loss minus the entropy of the
+    # price), stored per band in confidence_model.json "measured" and
+    # refreshed by confidence.py fit on every chain; the page leads with it.
+    # The deficit against Pinnacle closing (C.MEASURED_DEFICIT) is the
+    # out-of-sample check, and it sorts by band too (see confidence.py)
     realised = None
     try:
         with open(C.MODEL) as fh:

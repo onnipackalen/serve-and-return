@@ -49,7 +49,7 @@ except OSError:
     _FP = {}
 HALF_LIFE = _FP.get("half_life_days", 270)
 
-# Surface ratings need a LONGER window than overall ratings.  data_plan.md
+# Surface ratings need a LONGER window than overall ratings.  docs/notebook.md
 # called this: surface data is thin (a player may get 12 clay matches a
 # year), so you trade recency for sample size.  Dropping the overall
 # half-life to 270 took clay and grass weights from 669 players to 413 and
@@ -72,6 +72,18 @@ PRIOR_MODE = os.environ.get("TENNIS_PRIOR_MODE") or _FP.get("prior_mode", "tour"
 PRIOR_AGE = tuple(float(x) for x in
                   (os.environ.get("TENNIS_PRIOR_AGE")
                    or _FP.get("prior_age", "1,1")).split(","))
+# PRIOR_EVIDENCE (2026-11-15): the long-window rating the own/age prior is
+# built from is fitted with CONTRAST_PW = 20 pseudo-points -- "near-unshrunk",
+# chosen for the surface contrast -- so a player with a handful of old matches
+# carries an almost raw deviation into the prior, the age ramp doubles it at
+# 22 and under, and a few recent points cannot pull it back.  That rated
+# Oliver Ojakaar (3 service points in the 270-day window) the best player in
+# the world.  Rule 4 says every per-player value is shrunk; this shrinks the
+# prior's deviation from the tour average by its own evidence,
+# d / (d + PRIOR_EVIDENCE), d the long window's service points.  0 = off,
+# exactly the 2026-09-15 prior (the sweep's baseline, rule 25).
+PRIOR_EVIDENCE = float(os.environ.get("TENNIS_PRIOR_EVIDENCE")
+                       or _FP.get("prior_evidence", 0))
 YEARS = _FP.get("train_years", 5)
 TOUR_FORM_SD = 0.035        # fitted tour-wide in backtest.py
 FORM_PRIOR_MATCHES = 25     # matches before a player's own spread outweighs it
@@ -290,7 +302,7 @@ def derive_surface_weights(per_surface, per_other, neff_surf, neff_other,
     return out, stats
 
 
-def _priors(lo_s, lo_r, asof_day):
+def _priors(lo_s, lo_r, asof_day, lo_d=None):
     """pid -> (serve, return) level the 270-day rating is shrunk toward.
 
     "tour" (until 2026-09-14): None, so every player is shrunk toward the
@@ -333,6 +345,9 @@ def _priors(lo_s, lo_r, asof_day):
         b = bdays.get(p)
         age = None if b is None else (asof_day - b) / 365.25
         w = age_multiplier(age, w_young, w_old)
+        if PRIOR_EVIDENCE > 0 and lo_d is not None:
+            d = float(lo_d.get(p, 0.0))
+            w *= d / (d + PRIOR_EVIDENCE)       # thin long window -> tour average
         out[p] = (w * a_s + (1.0 - w) * TOUR_AVG,
                   w * a_r + (1.0 - w) * rbar)
     return out
@@ -393,10 +408,10 @@ def derive(recs, asof_day, supp=(), half_life=None, prior_weight=None,
     # carried forward from it (Book.rating, CARRY_CAP), and with
     # PRIOR_MODE "own" it is also the level the 270-day rating is shrunk
     # toward -- the player's own history instead of the tour average.
-    lo_s, lo_r, _lo_d, i3 = fit_iterative(long7, asof=asof_day,
-                                          half_life=SURFACE_HALF_LIFE,
-                                          prior_weight=CONTRAST_PW)
-    priors = _priors(lo_s, lo_r, asof_day)
+    lo_s, lo_r, lo_d, i3 = fit_iterative(long7, asof=asof_day,
+                                         half_life=SURFACE_HALF_LIFE,
+                                         prior_weight=CONTRAST_PW)
+    priors = _priors(lo_s, lo_r, asof_day, lo_d)
     s, r_, d, info = fit_iterative(fit_recs, asof=asof_day,
                                    half_life=half_life,
                                    prior_weight=prior_weight,

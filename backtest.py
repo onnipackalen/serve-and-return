@@ -552,7 +552,7 @@ if __name__ == "__main__":
     # fix, so the slope comes out near 1 and applying it can make test loss
     # worse.  Writing b_play unconditionally silently re-enabled
     # calibration on every run and overwrote the note saying why it was off
-    # -- exactly the failure Rule 7 in HANDOFF.md describes.  Decide on the
+    # -- exactly the failure Rule 7 in docs/handoff.md describes.  Decide on the
     # test numbers, then write what was actually chosen.
     uncal = rows[-2][1]
     ll_uncal, ll_cal = logloss(uncal), logloss(final)
@@ -598,6 +598,10 @@ if __name__ == "__main__":
         "refit_days": REFIT_DAYS,
         "prior_mode": W.PRIOR_MODE,
         "prior_age": ",".join(f"{x:g}" for x in W.PRIOR_AGE),
+        # 2026-11-15: missing here, the first refit chain after adopting it
+        # dropped it after the backtest step and the final gate caught the
+        # shipped weights.json disagreeing with the harness
+        "prior_evidence": W.PRIOR_EVIDENCE,
         "train_years": TRAIN_YEARS, "test_log_loss": ll_final,
         # the two numbers the app's "the model" tab shows beside the headline
         "test_matches": len(te),

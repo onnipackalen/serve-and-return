@@ -3,7 +3,7 @@ M1 -- load Sackmann ATP match data and compute serve/return ability.
 
 Gate:  python3 load.py       tour average serve must land near 0.645.
 
-Two things this file is careful about, both flagged in data_plan.md:
+Two things this file is careful about, both flagged in docs/notebook.md:
 
   * return points won is NOT a column.  It is derived from the opponent's
     serve columns in the same row, so both ratings come from one pass.

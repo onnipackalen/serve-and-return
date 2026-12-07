@@ -5,7 +5,7 @@ Price a matchup from as many pre-match variables as you can supply.
     python3 price.py Djokovic Alcaraz --surface Grass --date 2025-07-01
     python3 price.py --list Medvedev
 
-Every variable in data_plan.md is accepted.  Only some of them currently
+Every variable in docs/notebook.md is accepted.  Only some of them currently
 move the number, and the output says which -- a tool that silently ignored
 --temp-c would be worse than one that refused it.  As tiers get fitted,
 variables graduate from RECORDED to LIVE and nothing else has to change.
@@ -767,6 +767,27 @@ def staleness(book):
     return (end, gap) if gap > 21 else None
 
 
+def band_workload(a_id, b_id, asof_day, tournament=None, detail=None):
+    """The confidence band's two live inputs: (fewest recent matches, how
+    many of the two players are back from a 60+ day layoff).
+
+    Read off the curve detail when the curves ran, and straight from
+    features.live_workload when they did not.  Until 2026-11-11 a price with
+    the curves off (the app's toggle, use_curves=False, or no
+    fitted_curves.json) never looked: it scored nobody cold and nobody
+    returning, so a player back from six months out was reported GOOD.
+    """
+    if detail:
+        wa, wb = detail[0], detail[1]
+    else:
+        import features as F
+        wa = F.live_workload(a_id, asof_day, tournament)
+        wb = F.live_workload(b_id, asof_day, tournament)
+    m28 = min(wa["matches_28d"], wb["matches_28d"])
+    cb = (wa.get("comeback") or 0) + (wb.get("comeback") or 0)
+    return m28, cb
+
+
 def report(book, a, b, surface=None, best_of=3, form_scale=None,
            calibrate=True, recorded=None, out=sys.stdout, dens=0.0,
            dens_why=None, tournament=None, use_curves=True, entry=None):
@@ -892,18 +913,16 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
     try:
         import confidence as C
         min_pts = min(r["a"][2], r["b"][2])
-        m28 = 99
-        cb = 0
-        if detail:
-            wa, wb, _aa, _ab = detail
-            m28 = min(wa["matches_28d"], wb["matches_28d"])
-            cb = (wa.get("comeback") or 0) + (wb.get("comeback") or 0)
+        m28, cb = band_workload(a["id"], b["id"], book.asof, tournament,
+                                detail)
         f = C.features(min_pts, m28, cb)
         bnd = C.band(f)
         p_(f"\n  confidence  {bnd}  (measured deficit vs closing line "
            f"~{C.MEASURED_DEFICIT[bnd]:+.3f} nats; {C.tightness(p)} matchup)")
-        p_(f"              {min_pts:,.0f} service pts on the thinner side, "
-           f"{m28 if m28 < 99 else '?'} recent matches"
+        p_(f"              {min_pts:,.0f} service pts on the thinner side"
+           + (" (under the 1,500 any match was ever scored at: unmeasured)"
+              if min_pts < 1500 else "")
+           + f", {m28 if m28 < 99 else '?'} recent matches"
            + (", a player returning from layoff" if cb else ""))
         if ndet:
             worst = max(d["severity"] for d in ndet.values())

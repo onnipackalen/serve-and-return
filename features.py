@@ -687,11 +687,6 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
             if rk:
                 out["log_rank"] = math.log10(rk)
                 break
-    for m in mine:
-        d = _day(m.tourney_date)
-        if 0 <= asof_day - d <= 28:
-            out["matches_28d"] += 1
-
     # age and recent serve level, derived exactly as build() derives them so
     # a live price and a fitted residual mean the same thing.  build() reads
     # them off the match row; here there is no match row, so age comes off
@@ -739,6 +734,15 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     # of the same tournament out of the history and overstate the layoff
     here_ids = {id(m) for m in here}
     prev = [m for m in mine if id(m) not in here_ids]
+    # matches_28d exactly as build() counts it: matches at OTHER events in
+    # the 28 days before THIS event started.  Until 2026-11-11 it counted
+    # every match in the 28 days before today, this event's included, so a
+    # player three rounds into an event read as match-fit on a live price
+    # and as cold in the residuals the matches_28d curve and the confidence
+    # band were fitted on (rule 19, again).
+    ref = _day(here[0].tourney_date) if here else asof_day
+    out["matches_28d"] = sum(1 for m in prev
+                             if 0 <= ref - _day(m.tourney_date) <= 28)
     if prev:
         last = max(_day(m.tourney_date) for m in prev)
         out["days_rest"] = asof_day - last
@@ -851,8 +855,8 @@ def _gate(matches):
             print(f"  live pricing supplies all {len(need)} fitted curve "
                   f"inputs: {', '.join(sorted(need))}")
 
-        # and they must MEAN the same thing.  age and home are unambiguous;
-        # form_spw and matches_28d legitimately differ, because build sees a
+        # and they must MEAN the same thing.  age, home and matches_28d are
+        # unambiguous; form_spw legitimately differs, because build sees a
         # match log with the match removed and live sees one without it yet.
         seq = sorted(matches, key=lambda m: (m.tourney_date,
                                              ROUND_ORDER.get(m.rnd, 9)))
@@ -871,7 +875,9 @@ def _gate(matches):
                     disagree += 1
                 elif lw["home"] != f["home"]:
                     disagree += 1
-        print(f"  live vs build agree on age and home: "
+                elif lw["matches_28d"] != f["matches_28d"]:
+                    disagree += 1
+        print(f"  live vs build agree on age, home and matches_28d: "
               f"{checked - disagree:,}/{checked:,}")
         if disagree:
             print(f"  FAIL {disagree} disagreements")

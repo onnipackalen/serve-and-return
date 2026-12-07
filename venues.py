@@ -4,7 +4,7 @@ Tier 1 -- venue geography, and the air density it implies.
     python3 venues.py            coverage report
     python3 venues.py Madrid     one venue
 
-Elevation is the cheapest real edge in data_plan.md and needs nothing but a
+Elevation is the cheapest real edge in docs/notebook.md and needs nothing but a
 lookup table.  Temperature and humidity come from Open-Meteo (free, no key)
 and are cached to disk; see weather.py.
 

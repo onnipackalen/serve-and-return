@@ -92,7 +92,7 @@ async function loadRoster() {
     : `${r.n} player${r.n === 1 ? '' : 's'}` + (r.n > r.rows.length ? `, showing ${r.rows.length}` : '');
   $('#roster-list').innerHTML = r.rows.map((row, i) => `
     <li data-id="${esc(row.id)}" class="${row.id === S.a?.id ? 'sel-a' : ''}${row.id === S.b?.id ? 'sel-b' : ''}${q && i === 0 ? ' hi' : ''}">
-      <span class="rk">${row.rank}</span>
+      <span class="rk">${row.rank ?? '–'}</span>
       <span class="nm">${esc(row.name)}${row.why && row.why !== 'exact' ? ` <span class="why">${esc(row.why)}</span>` : ''}${row.thin ? ' <span class="why">thin data</span>' : ''}</span>
       <span class="val">${val(row)}</span>
     </li>`).join('') || '<li class="why" style="padding:14px 12px">nothing matched</li>';
@@ -600,6 +600,9 @@ async function renderNews(id, name) {
   let d;
   try { d = await api('/api/news', { id }); }
   catch (e) { box.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; return; }
+  // picking the next player re-renders the page while this was loading;
+  // this box is gone, and wiring its buttons would throw
+  if (!box.isConnected) return;
 
   const r = d.report, eff = d.effect;
   const current = r ? `
@@ -763,22 +766,31 @@ function wire() {
   });
   const q = $('#q');
   q.addEventListener('input', rosterSoon);
-  q.addEventListener('keydown', async e => {
+  const pick = async () => {
+    const typed = q.value;                        // what this Enter is picking
+    if (rosterTimer) await loadRoster();          // a keystroke still pending
+    const lis = $$('#roster-list li[data-id]');
+    const li = lis[S.hi] || lis[0];
+    if (!li) return;
+    const id = li.dataset.id;
+    if (S.a?.id === id || S.b?.id === id) return;   // already in — nothing to do
+    choose(id);
+    // clear only the name just picked: a fast typist may already be on the
+    // next one, and wiping the box ate those keystrokes
+    q.value = q.value.startsWith(typed) ? q.value.slice(typed.length) : '';
+    await loadRoster();
+    if (S.a && S.b) showTab('price');
+  };
+  // one Enter at a time: a second Enter pressed while the first is still
+  // loading the list waits for it, then picks from the box as it stands
+  let picking = Promise.resolve();
+  q.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { e.preventDefault(); moveHi(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveHi(-1); }
     else if (e.key === 'Escape') { q.value = ''; loadRoster(); }
     else if (e.key === 'Enter' || e.key === 'Return' || e.keyCode === 13) {
       e.preventDefault();
-      if (rosterTimer) await loadRoster();          // a keystroke still pending
-      const lis = $$('#roster-list li[data-id]');
-      const li = lis[S.hi] || lis[0];
-      if (!li) return;
-      const id = li.dataset.id;
-      if (S.a?.id === id || S.b?.id === id) return;   // already in — nothing to do
-      choose(id);
-      q.value = '';
-      await loadRoster();
-      if (S.a && S.b) showTab('price');
+      picking = picking.then(pick, pick);
     }
   });
   ['#surface-filter', '#min-pts', '#sort'].forEach(s => $(s).addEventListener('change', loadRoster));

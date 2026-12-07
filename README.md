@@ -16,26 +16,37 @@ $ python3 tennis.py
 
 Jannik Sinner  vs  Carlos Alcaraz
 ----------------------------------------------------------------
-  as of 2026-10-17   Clay   best of 5
-  Jannik Sinner     serve 0.7199  return 0.4756  form_sd 0.0192
-  Carlos Alcaraz    serve 0.6905  return 0.4848  form_sd 0.0320
+  as of 2026-11-11   Clay   best of 5
+  Jannik Sinner            serve 0.7696  return 0.5086  form_sd 0.0376  surface w=90% on 6,532 pts
+  Carlos Alcaraz           serve 0.7138  return 0.5150  form_sd 0.0325  surface w=92% on 8,737 pts
+  ...
+  confidence  LOW  (measured deficit vs closing line ~+0.031 nats; close matchup)
+              2,671 service pts on the thinner side, 0 recent matches, a player returning from layoff
 
-  P(Jannik Sinner)  0.6104    fair 1.638
-  P(Carlos Alcaraz)  0.3896    fair 2.567
+  P(Jannik Sinner)  0.6756    fair 1.480
+  P(Carlos Alcaraz)  0.3244    fair 3.082
 ```
 
 ## Does it work?
 
-Walk-forward, refitting on prior matches only and never training on the week it
-prices. Scored on 43,120 matches, data through 2026-10-07:
+Walk-forward, refitting every 7 days on prior matches only and never training on
+the week it prices. With data through 2026-11-24 (the Davis Cup Finals) the walk
+prices 43,355 matches; the earlier half fits the handful of global constants and
+the later half, 22,383 matches, is the test:
 
 | | log loss |
 |---|---|
 | coin flip | 0.69315 |
-| tuned Elo | 0.66254 |
-| **this model** | **0.60852** |
+| tuned Elo | 0.66323 |
+| **this model** | **0.60906** |
 
-Against the market, on matches joined to Pinnacle's closing line, it loses. The
+Against the market, on matches joined to Pinnacle's closing line, it loses: on
+2,388 matches of the 2025 season it scores 0.62214 to the closing line's 0.60373,
+and 2024 is the same story (0.60561 to 0.58556 on 2,512). Nor does it help as a
+second opinion: blended with the closing line, fitted on one season and scored
+on the other, the model gets no positive weight (slightly negative, within one
+standard error of zero) and the blend does no better than the market alone
+(`tools/odds/blend.py`). The
 gap is **ordering, not calibration** — an optimal rescaling of the model's
 log-odds closes about 2% of it, so no amount of recalibration helps. Where the
 model agrees with the market it *is* the market; essentially all of the loss is

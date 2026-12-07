@@ -1,8 +1,8 @@
 # Tennis pricing model
 
-> **New session? Read [HANDOFF.md](HANDOFF.md) first**, then `data_plan.md`.
+> **New session? Read [handoff.md](handoff.md) first**, then [notebook.md](notebook.md).
 > HANDOFF has current state, the measurement rules, what was already tested and
-> failed, and next steps. `data_plan.md` is the full lab notebook.
+> failed, and next steps. The notebook (was `data_plan.md`) is the full lab notebook.
 
 Point-based (Barnett–Clarke) match pricing with opponent-adjusted serve and
 return ratings, per-player surface weights and per-player form volatility.
@@ -258,6 +258,25 @@ First run for a given date derives the ratings (~4s) and caches them; after
 that a price is instant.
 
 ## What actually drives the number
+
+**2026-12-07:** data through 2026-11-24 (the Davis Cup Finals), same path and
+constants (`prior_evidence` 150 since 2026-11-15): **test log loss 0.60906** on
+22,383 test matches (43,355 scorable, 20,972 training) against **0.66323** for
+Elo on the same matches. Every fitted constant refit to the same value; the
+path sweep and the eight curves (−0.00539, 4 folds of 4) reproduce the
+2026-11-28 run within a few hundred-thousandths; the band still sorts
+(surprise +0.0005 / +0.0047 / +0.0155 on 14,368, FAIR down from +0.0051) and
+its market check reproduces exactly (0.0131 / 0.0201 / 0.0307). Weekly refreshes
+in between: 2026-11-28 0.60924 on 22,406. None of these is comparable to the
+next, because the scorable set moves with the data.
+
+**2026-11-11:** data through 2026-11-08, same path and constants: **test log
+loss 0.60937** on 22,379 test matches (43,303 scorable, 20,924 training)
+against **0.66350** for Elo on the same matches — the model beats it by
+0.0541 nats. Not comparable to the 2026-09-15 figures that follow, which
+remain the record of how each layer was measured; the 2026-11-11 path sweep
+reproduces every layer's sign and size (`docs/handoff.md`, "What happened on
+2026-10-17 and 2026-11-11", also for the refresh that had been losing rows).
 
 **Test log loss 0.60885** on 22,427 test matches — one walk-forward over the
 43,075 scorable matches, 20,648 of them training, refitting the ratings every
@@ -610,6 +629,31 @@ rating is between refits (rule 29) — and it is a commitment: the measured
 number assumes the shipped ratings are never staler than the cadence, so
 ship the cadence you will actually refresh at (rule 30).
 
+### The prior's own evidence (`prior_evidence`, 2026-11-15)
+
+The own/age prior is the player's long-window rating, and that fit uses 20
+pseudo-points (`CONTRAST_PW`, chosen near-unshrunk for the surface contrast).
+A player with a handful of old matches therefore carried an almost raw
+deviation into the prior; the age ramp doubles it at 22 and under; and with
+few recent points nothing pulls it back. Oliver Ojakaar, 3 service points in
+the 270-day window, was rated serve 0.8135 / return 0.4658 -- first in the
+roster, 58.9% against Alcaraz -- and Iliyan Radulov, 25 points, second with a
+return of 0.5533. The fix shrinks the prior's deviation by its own evidence,
+`d / (d + prior_evidence)`, d the long window's service points.
+
+| prior_evidence | MIN_PTS 300, test (t) | train (t) | MIN_PTS 1500, test (t) | train (t) |
+|---|---|---|---|---|
+| 0 (old) | -- | -- | -- | -- |
+| **150** | **-0.00046 (+2.60)** | **-0.00061 (+3.47)** | +0.00023 (-2.00) | -0.00001 (+0.05) |
+| 500 | -0.00046 (+2.02) | -0.00091 (+3.59) | +0.00032 (-2.54) | -0.00001 (+0.05) |
+| 1500 | -0.00026 (+0.97) | -0.00103 (+3.34) | -- | -- |
+
+48,288 identical matches at MIN_PTS 300 (who the change is for, rule 13);
+43,303 at the headline 1,500. 150 ships: the smallest value with the highest
+test t, winning on both halves where it is aimed. On the headline set it is a
+test-half loss with a flat train half -- a flag, recorded, not hidden.
+Ojakaar is now 0.680 / 0.388 and Radulov 0.648 / 0.395.
+
 ## Simulating a match
 
 `price` gives P(win) from an exact recursion. `sim` plays the match point by
@@ -843,7 +887,7 @@ serve level as a control. But below 40 matches the two halves are
 two players in a match land on opposite sides of it 47.6% of the time — a
 coin flip — so it is not a matchup quantity at all. With reliability ~0.3,
 the usable third of the deviation, multiplied by a small opponent-distance
-term, lands under the noise floor. Full write-up in `HANDOFF.md`; the code
+term, lands under the noise floor. Full write-up in `docs/handoff.md`; the code
 lives behind `features.EXTRA_FEATURES` so it can be re-measured.
 
 The adjustment must be antisymmetric — a match's two probabilities sum to
@@ -933,7 +977,7 @@ is controlled — the market overweights it, which is the edge.
 | `weather.py` | Open-Meteo historical weather, cached |
 | `tools/` | one-off hyperparameter sweeps and paired comparisons |
 | `fit.py` | one-off rating fit + top-player report |
-| `data_plan.md` | the plan, and every finding so far |
+| `docs/notebook.md` | the plan, and every finding so far (was `data_plan.md`) |
 
 ## Rules that keep it honest
 
@@ -957,8 +1001,9 @@ is controlled — the market overweights it, which is the edge.
    shipped path with everything else present (`tools/pathsweep.py`) before
    shipping it.
 
-The full list, 1–33, is in `HANDOFF.md`. Added on 2026-09-11 (27, 28),
-2026-09-12 (29, 30), 2026-09-14 (31) and 2026-09-15 (32, 33):
+The full list, 1–34, is in `docs/handoff.md`. Added on 2026-09-11 (27, 28),
+2026-09-12 (29, 30), 2026-09-14 (31), 2026-09-15 (32, 33) and 2026-11-11
+(34):
 
 27. **A candidate pool is not a forward selection.** Leave-one-out over
     overlapping candidates makes every one look harmful; add each alone to
@@ -991,3 +1036,8 @@ The full list, 1–33, is in `HANDOFF.md`. Added on 2026-09-11 (27, 28),
     age-dependent prior is −0.00181 at t +7.17 on the ratings and +0.00016
     at t −0.80 once the eight curves are applied. Measure a rating-layer
     change both ways before claiming it, and say which number the claim is.
+34. **A refresh that reports only what it added cannot notice what it
+    lost.** Snapshot the data before a refresh and diff the per-event counts
+    after; a derived file is merged into, never regenerated from a partial
+    source (2026-11-11: the results rebuild had been dropping every match
+    that scrolled off a player's page).
