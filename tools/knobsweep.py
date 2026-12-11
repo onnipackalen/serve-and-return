@@ -64,7 +64,7 @@ POOL = int(os.environ.get("TENNIS_POOL") or 5)
 def _one(knob, value):
     """Run in a subprocess with the knob's environment variable set."""
     import backtest as B
-    recs = B.records(2005, 2026)
+    recs = B.records(2005, None)
     t0 = time.time()
     preds = dict(B.walk_forward(recs))
     os.makedirs(os.path.join(OUT, knob), exist_ok=True)
@@ -104,7 +104,7 @@ def compare(knob):
                 store[fn[:-4]] = pickle.load(fh)
     if shipped not in store:
         sys.exit(f"shipped value {shipped} not run yet")
-    recs = B.records(2005, 2026)
+    recs = B.records(2005, None)
     common = sorted(set.intersection(*(set(v) for v in store.values())))
     span = recs[common[-1]][0] - recs[common[0]][0]
     cut = recs[common[0]][0] + span // 2

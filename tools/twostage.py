@@ -125,7 +125,7 @@ def p_one(bk, a, b):
     return stage_p(bk, "single", a, b)
 
 
-def walk(y0=2005, y1=2026, refit_days=91, train_years=5):
+def walk(y0=2005, y1=None, refit_days=91, train_years=5):
     """Rolling refits, both forms fitted from the same prior matches and
     scored on the same ones, paired per match.
 
@@ -182,7 +182,7 @@ def main():
     if "--walk" in sys.argv:
         walk()
         return 0
-    ms, _ = load(2005, 2026)
+    ms, _ = load(2005)
     ms = [m for m in ms if m.has_stats]
     days = sorted({to_day(m.tourney_date) for m in ms})
     cut = days[int(len(days) * 0.70)]

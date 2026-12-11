@@ -40,7 +40,7 @@ sys.path.insert(0, ROOT)
 import backtest as B
 import features as F
 from fit import to_day
-from load import load
+from load import load, latest_year
 
 
 def se_of_mean(xs):
@@ -54,7 +54,7 @@ def se_of_mean(xs):
 
 def main():
     y0 = int(sys.argv[1]) if len(sys.argv) > 1 else 2015
-    y1 = 2026
+    y1 = latest_year()
     print(f"round / survival effect, walk-forward {y0}-{y1}\n")
 
     matches, _bad = load(y0 - 3, y1)
@@ -65,7 +65,10 @@ def main():
     # index alignment of two separately-built lists
     meta = {}
     for m in matches:
-        meta.setdefault((to_day(m.tourney_date), m.w_id, m.l_id), []).append(m)
+        # the round is part of the match: a group match and a final between
+        # the same two players share (day, winner, loser)
+        meta.setdefault((to_day(m.tourney_date), m.tid, m.rnd, m.w_id, m.l_id),
+                        []).append(m)
 
     print("pricing walk-forward (slow) ...", flush=True)
     recs = B.records(y0 - 3, y1)
@@ -74,13 +77,14 @@ def main():
     rows = []
     for idx, tup in B.walk_forward(recs, player_mode=True):
         day, w_id, l_id = recs[idx][0], recs[idx][1], recs[idx][2]
-        cand = meta.get((day, w_id, l_id))
+        cand = meta.get((day, recs[idx][B.R_TID], recs[idx][B.R_RND],
+                         w_id, l_id))
         if not cand:
             continue
         m = cand[0]
         p_w = B.price_player(tup, scale, style_w=0.0, h2h_w=0.0, dens_w=dens_w)
-        fw = feats.get((m.tid, m.rnd, w_id), {})
-        fl = feats.get((m.tid, m.rnd, l_id), {})
+        fw = feats.get(F.key(m.tid, m.rnd, w_id, l_id), {})
+        fl = feats.get(F.key(m.tid, m.rnd, l_id, w_id), {})
         # one entry per player: (wins banked at this event, predicted, actual)
         rows.append((fw.get("event_matches", 0), p_w, 1, w_id, m))
         rows.append((fl.get("event_matches", 0), 1 - p_w, 0, l_id, m))

@@ -131,8 +131,9 @@ BANDS = [(0, 0, "GOOD"), (1, 2, "FAIR"), (3, 99, "LOW")]
 # prints a "new dict" beside these); copy it here by hand when it differs.
 # 2026-11-11: re-measured identical.  2026-12-07: GOOD 0.0132 -> 0.0131 and
 # LOW 0.0314 -> 0.0307 (996 / 3,518 / 452 matches); the 2026-11-28 chain had
-# printed the same new dict and it was not copied.
-MEASURED_DEFICIT = {"GOOD": 0.0131, "FAIR": 0.0201, "LOW": 0.0307}
+# printed the same new dict and it was not copied.  2026-12-10 (the
+# round-robin and bronze-match fixes): GOOD 0.0131 -> 0.0130.
+MEASURED_DEFICIT = {"GOOD": 0.0130, "FAIR": 0.0201, "LOW": 0.0307}
 
 
 def band(f):

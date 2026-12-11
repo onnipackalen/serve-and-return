@@ -11,50 +11,50 @@
     {
       "config": "shipped",
       "scale": 0.6,
-      "test_log_loss": 0.6093030082746215,
+      "test_log_loss": 0.6092910681985829,
       "vs_first": -0.0,
       "paired_t": 0.0,
-      "n_test": 22383
+      "n_test": 22390
     },
     {
       "config": "three-stage serve ON",
       "scale": 0.3,
-      "test_log_loss": 0.614216868508791,
-      "vs_first": 0.004913860234169493,
-      "paired_t": -8.003080338528656,
-      "n_test": 22383
+      "test_log_loss": 0.6142414551536158,
+      "vs_first": 0.004950386955032912,
+      "paired_t": -8.063070047105818,
+      "n_test": 22390
     },
     {
       "config": "in-event update OFF",
       "scale": 0.7,
-      "test_log_loss": 0.6106190789880281,
-      "vs_first": 0.001316070713406704,
-      "paired_t": -4.4499326440668865,
-      "n_test": 22383
+      "test_log_loss": 0.6105080086031106,
+      "vs_first": 0.0012169404045277716,
+      "paired_t": -4.177829931882831,
+      "n_test": 22390
     },
     {
       "config": "both of those flipped",
       "scale": 0.4,
-      "test_log_loss": 0.6152147440141088,
-      "vs_first": 0.005911735739487418,
-      "paired_t": -9.210268560814015,
-      "n_test": 22383
+      "test_log_loss": 0.6151331671702549,
+      "vs_first": 0.005842098971672037,
+      "paired_t": -9.12500529272277,
+      "n_test": 22390
     },
     {
       "config": "surface carry-over OFF",
       "scale": 0.85,
-      "test_log_loss": 0.6269024675981828,
-      "vs_first": 0.017599459323561422,
-      "paired_t": -13.39559663366127,
-      "n_test": 22383
+      "test_log_loss": 0.6269022617662209,
+      "vs_first": 0.017611193567638024,
+      "paired_t": -13.403767287988412,
+      "n_test": 22390
     },
     {
       "config": "no surface split at all",
       "scale": 0.6,
-      "test_log_loss": 0.6126159699298339,
-      "vs_first": 0.0033129616552125497,
-      "paired_t": -3.8860171037544737,
-      "n_test": 22383
+      "test_log_loss": 0.6126182754039509,
+      "vs_first": 0.003327207205367979,
+      "paired_t": -3.9030711250705594,
+      "n_test": 22390
     }
   ]
 }

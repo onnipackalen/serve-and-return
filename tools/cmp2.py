@@ -5,7 +5,7 @@ from backtest import (records, walk_forward, price_tour, price_player, logloss,
                       TRAIN_YEARS)
 
 print(f"half_life={HALF_LIFE}  prior_weight={PRIOR_W}  train_years={TRAIN_YEARS}")
-recs = records(2005, 2026)
+recs = records(2005, None)
 t0 = time.time(); tour = dict(walk_forward(recs, player_mode=False)); print(f"tour  {time.time()-t0:.0f}s")
 t0 = time.time(); play = dict(walk_forward(recs, player_mode=True)); print(f"play  {time.time()-t0:.0f}s")
 

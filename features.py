@@ -40,6 +40,13 @@ from collections import defaultdict
 # which do not sit in the knockout sequence; they are treated as first.
 ROUND_ORDER = {"RR": 0, "BR": 0, "R128": 1, "R64": 2, "R32": 3, "R16": 4,
                "QF": 5, "SF": 6, "F": 7}
+# The order matches are PLAYED in, for walking an event forward.  The same
+# as ROUND_ORDER (which is also a fitted feature, round_order, and stays as
+# it is) except that a bronze-medal match is played after both semi-finals.
+# Until 2026-12-10 it sorted first, so the Olympics banked the bronze match
+# before the first round and every earlier row of both bronze players
+# carried its result (2016 Rio: an R64 row read one match already played).
+SEQ_ORDER = {**ROUND_ORDER, "BR": 6.5}
 # entry codes, as integers so the curve harness can bucket them
 ENTRY = {"": 0, "Q": 1, "WC": 2, "LL": 3, "PR": 4, "SE": 5}
 
@@ -90,8 +97,29 @@ def score_parts(score, winner_side):
     return sw, sl, gw, gl
 
 
+def key(tid, rnd, pid, opp):
+    """The key of one player's row in build(): one per player per MATCH.
+
+    Until 2026-12-10 it was (tid, round, player), which is one per player
+    per ROUND -- and in a round-robin a player plays several 'RR' matches
+    at one event.  Each later one overwrote the earlier, and the survivor
+    was computed after the earlier ones had been banked, so 837 rows of
+    Tour Finals, Davis Cup and United/ATP Cup carried their OWN result in
+    event_gwp and event_sets_lost.  The curve layer read -0.00539 with the
+    leak and -0.00396 without it.
+    """
+    return (tid, rnd, pid, opp)
+
+
+def row(feats, m, pid):
+    """build()'s row for this player in this match, or {}."""
+    opp = m.l_id if pid == m.w_id else m.w_id
+    return feats.get(key(m.tid, m.rnd, pid, opp), {})
+
+
 def build(matches):
-    """{(tourney_id, round, player_id): workload} for every match.
+    """{key(tourney_id, round, player_id, opponent_id): workload} for
+    every match -- two rows per match, see key().
 
     workload keys:
       event_matches   matches this player already played at this event  (exact)
@@ -120,13 +148,24 @@ def build(matches):
     """
     # order every match, then walk each player's career forward
     seq = sorted(matches, key=lambda m: (m.tourney_date,
-                                         ROUND_ORDER.get(m.rnd, 9)))
+                                         SEQ_ORDER.get(m.rnd, 9)))
     xbar, tour_b = _quality_gradient(seq) if EXTRA_FEATURES else (1.651, 0.0)
     per = defaultdict(list)     # player -> [(date, tid, rnd, mins, parts)]
     out = {}
     for m in seq:
         for pid in (m.w_id, m.l_id):
             hist = per[pid]
+            if m.rnd == "RR":
+                # A round-robin stage has no usable order: every match
+                # shares the event's start date and round, the archive's
+                # match_num runs by player rather than by day (2025 Tour
+                # Finals: 374-376 are Sinner's three), and the
+                # reconstruction has none.  So a group match sees nothing
+                # of its own group's other matches -- any of them may have
+                # been played after it.  Knockout rounds after the group
+                # (SF, F) see all of it, which is correct.
+                hist = [h for h in hist if not (h[1] == m.tid
+                                                and h[2] == "RR")]
             d = _day(m.tourney_date)
             my_rank = m.w_rank if pid == m.w_id else m.l_rank
             my_opp_rank = m.l_rank if pid == m.w_id else m.w_rank
@@ -166,7 +205,7 @@ def build(matches):
             my_entry = m.w_entry if win else m.l_entry
             my_seed = m.w_seed if win else m.l_seed
             opp_hand = m.l_hand if win else m.w_hand
-            out[(m.tid, m.rnd, pid)] = {
+            out[key(m.tid, m.rnd, pid, m.l_id if win else m.w_id)] = {
                 # How the player got into the draw (ENTRY codes) and whether
                 # they were seeded.  A protected ranking is the archive's
                 # one explicit injury mark; a qualifier arrives with three
@@ -609,7 +648,7 @@ def _traits():
     return _TRAITS
 
 
-def match_log(y0=2015, y1=2026):
+def match_log(y0=2015, y1=None):
     """The match list, loaded once per process.
 
     Pricing needs the same workload the curves were fitted on, and that has
@@ -624,7 +663,7 @@ def match_log(y0=2015, y1=2026):
 
 
 def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
-                  seeded=None, surface=None):
+                  seeded=None, surface=None, rnd=None):
     """Workload for a player being priced TODAY, not inside a stored match.
 
     matches_28d needs only a date.  The dominance terms need to know which
@@ -640,9 +679,20 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     player's earlier matches at this event when those rows carry a code,
     else None -- never guessed.  `surface` selects the surface-specific
     residual trait.
+
+    `rnd` is the round being priced, when known.  A round-robin match sees
+    none of its own group's other matches, exactly as build() and the
+    walk-forward treat it (group_match); without a round, a match at an
+    event that has logged only group matches so far is taken to be one.
     """
     matches = matches if matches is not None else match_log()
     mine = [m for m in matches if pid in (m.w_id, m.l_id)]
+    rows = event_rows(tournament, asof_day, matches) if tournament else []
+    group = group_match(rnd, rows)
+    # this player's rows at the event, before any group filtering: how they
+    # got into the draw is the same in every one of them, so a group match
+    # may read it off the group's other rows (it is not a result)
+    at_event = [m for m in rows if pid in (m.w_id, m.l_id)]
     out = {"matches_28d": 0, "event_gwp": None, "event_sets_lost": None,
            "event_matches": 0, "event_minutes": 0,
            "days_rest": None, "layoff_days": 0, "comeback": 0,
@@ -687,6 +737,12 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
             if rk:
                 out["log_rank"] = math.log10(rk)
                 break
+    if group:
+        # this group's other matches may have been played after this one;
+        # build() drops them from the player's history (and so from
+        # form_spw, the run and the layoff), so this does too
+        rr_ids = {id(m) for m in rows if m.rnd == "RR"}
+        mine = [m for m in mine if id(m) not in rr_ids]
     # age and recent serve level, derived exactly as build() derives them so
     # a live price and a fitted residual mean the same thing.  build() reads
     # them off the match row; here there is no match row, so age comes off
@@ -717,9 +773,8 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
             out["home"] = int(out["ioc"] == host)
         out["home_km"] = home_distance_km(out["ioc"], tournament)
 
-    key = norm_event(tournament) if tournament else None
-    here = ([m for m in mine if norm_event(m.tname) == key
-             and 0 <= asof_day - _day(m.tourney_date) <= 21] if key else [])
+    ev_ids = {id(m) for m in rows}
+    here = [m for m in mine if id(m) in ev_ids]
 
     # Layoff, derived exactly as build() derives it: days since the previous
     # OTHER event started, and a comeback is a player with no run here who
@@ -750,6 +805,17 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
         out["layoff_days"] = out["days_rest"] or 0
         out["comeback"] = 1 if out["layoff_days"] >= 60 else 0
 
+    for m in at_event:
+        # entry / seed off a row at this event that carries one (archive
+        # rows do; the results feed leaves both blank, which is "unknown",
+        # not "main draw")
+        won = m.w_id == pid
+        code = m.w_entry if won else m.l_entry
+        seed = m.w_seed if won else m.l_seed
+        if out["entry"] is None and code:
+            out["entry"] = ENTRY.get(code, 6)
+        if out["seeded"] is None and seed:
+            out["seeded"] = 1
     if not here:
         return out
     gw = gl = sl = mins = 0
@@ -760,15 +826,6 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
         gw += s[2]
         gl += s[3]
         mins += m.minutes or 0
-        # entry / seed off a row at this event that carries one (archive
-        # rows do; the results feed leaves both blank, which is "unknown",
-        # not "main draw")
-        code = m.w_entry if won else m.l_entry
-        seed = m.w_seed if won else m.l_seed
-        if out["entry"] is None and code:
-            out["entry"] = ENTRY.get(code, 6)
-        if out["seeded"] is None and seed:
-            out["seeded"] = 1
     out["event_matches"] = len(here)
     out["event_minutes"] = mins
     out["event_sets_lost"] = sl
@@ -776,18 +833,75 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     return out
 
 
+def event_rows(tournament, asof_day, matches=None):
+    """Every logged match at this event (event_key) whose event started in
+    the 21 days up to asof_day -- the event as it stands on that day."""
+    if not tournament:
+        return []
+    key = event_key(tournament)
+    matches = matches if matches is not None else match_log()
+    return [m for m in matches if event_key(m.tname) == key
+            and 0 <= asof_day - _day(m.tourney_date) <= 21]
+
+
+def group_match(rnd, rows):
+    """Is the match being priced a round-robin (group) match?
+
+    The round says so when it is known.  Without one, an event that has
+    logged only group matches so far is in its group stage.  It matters
+    because a group has no usable order (build(), backtest.walk_forward):
+    the harness prices every group match without the group's other results,
+    and banks the whole group only from the first knockout match.  So a
+    live price must too, or it applies an in-event shift and curve inputs
+    nothing was ever measured with (rule 19).  The one case the rule gets
+    wrong without a round is the first knockout match after a group stage
+    (a Tour Finals semi-final): pass the round.
+    """
+    if rnd:
+        return str(rnd).strip().upper() == "RR"
+    return bool(rows) and all(m.rnd == "RR" for m in rows)
+
+
 def norm_event(name):
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+_EVENT_KEYS = {}
+
+
+def event_key(name):
+    """Which event a tournament name means -- THE matcher for "matches at
+    this event", for typed names and logged ones alike.
+
+    Venue-backed names resolve through venues.lookup_key, the matcher that
+    already picks a tournament's weather and host country, so "Cincinnati"
+    finds the log's "Cincinnati Masters" and "Paris" its "Paris Masters".
+    Anything the venue table does not know (Davis Cup ties, Laver Cup)
+    falls back to the exact normalised name.  Until 2026-12-10 the event run
+    used only the exact name: `--at Cincinnati`, the CLI's own example, got
+    the venue's weather and home flag and silently lost the event curves
+    and the in-event update (rule 19).
+    """
+    k = _EVENT_KEYS.get(name)
+    if k is None:
+        from venues import lookup_key
+        v = lookup_key(name) if name else None
+        # a numbered edition is its own event: 2022 had "Adelaide 1" and
+        # "Adelaide 2" in consecutive weeks, 2020 "Cologne 1" and "Cologne 2"
+        ed = re.search(r"\s(\d)\s*$", name or "")
+        k = _EVENT_KEYS[name] = (("venue", v, ed.group(1) if ed else "")
+                                 if v else ("name", norm_event(name), ""))
+    return k
 
 
 def recent(matches, pid, limit=10):
     """That player's last few matches with the workload carried into each."""
     feats = build(matches)
     seq = sorted((m for m in matches if pid in (m.w_id, m.l_id)),
-                 key=lambda m: (m.tourney_date, ROUND_ORDER.get(m.rnd, 9)))
+                 key=lambda m: (m.tourney_date, SEQ_ORDER.get(m.rnd, 9)))
     rows = []
     for m in seq[-limit:]:
-        f = feats.get((m.tid, m.rnd, pid), {})
+        f = row(feats, m, pid)
         rows.append((m, f, m.w_id == pid))
     return rows
 
@@ -802,7 +916,23 @@ def _gate(matches):
     # 128-draw opens at R128, a 32-draw at R32, and in a 128-draw the R64 is
     # a SECOND match, so players there rightly have one behind them.
     opener = {}
-    for tid, rnd, _pid in feats:
+    # one row per player per match: anything else means two different
+    # matches share a key and one overwrote the other (the round-robin
+    # leak).  The archive repeats two Davis Cup rubbers verbatim (2024
+    # AUT-TUR, 2025 ESA-ROU); a repeated row is one match, not two.
+    distinct = len({(m.tid, m.rnd, m.w_id, m.l_id) for m in matches})
+    if len(feats) != 2 * distinct:
+        print(f"  FAIL {len(feats):,} workload rows for {distinct:,} "
+              f"distinct matches -- expected exactly two per match")
+        bad += 1
+    for tid, rnd, _pid, _opp in feats:
+        if rnd == "BR":
+            # a bronze match is played after the semi-finals; counting it
+            # as round 0 made the Olympics' opener 0, and the check below
+            # skipped them.  (An event with a group stage keeps RR as its
+            # opener, so its knockout rows, which rightly have the group
+            # behind them, are not checked.)
+            continue
         o = ROUND_ORDER.get(rnd, 9)
         if tid not in opener or o < opener[tid]:
             opener[tid] = o
@@ -859,11 +989,11 @@ def _gate(matches):
         # unambiguous; form_spw legitimately differs, because build sees a
         # match log with the match removed and live sees one without it yet.
         seq = sorted(matches, key=lambda m: (m.tourney_date,
-                                             ROUND_ORDER.get(m.rnd, 9)))
+                                             SEQ_ORDER.get(m.rnd, 9)))
         checked = disagree = 0
         for m in seq[-4000::37]:
             for pid in (m.w_id, m.l_id):
-                f = feats.get((m.tid, m.rnd, pid))
+                f = row(feats, m, pid)
                 if not f or f.get("age") is None:
                     continue
                 lw = live_workload(pid, _day(m.tourney_date), m.tname, matches)
@@ -893,7 +1023,7 @@ def _gate(matches):
 
 if __name__ == "__main__":
     from load import load
-    matches, _bad = load(2015, 2026)
+    matches, _bad = load(2015)
     matches = [m for m in matches if m.tourney_date >= "20150101"]
 
     if len(sys.argv) > 1:

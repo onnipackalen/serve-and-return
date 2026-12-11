@@ -40,9 +40,9 @@ def sh(*args, cwd=None):
 
 def verify():
     """Re-run the M1 integrity checks. Returns (ok, summary dict)."""
-    from load import load, tour_average, require_data
+    from load import load, latest_year, tour_average, require_data
     require_data("update.py --check")          # the natural "did setup work?"
-    matches, bad = load(2000, 2026)
+    matches, bad = load(2000)
     modern = [m for m in matches if m.tourney_date >= "20000101"]
     if not modern:
         raise SystemExit(
@@ -63,7 +63,7 @@ def verify():
     in_band = 0.620 <= avg <= 0.650
     ok = ordered and in_band and bad == 0
 
-    print(f"  matches 2000-2026      {len(modern):,}  ({bad} unparseable)")
+    print(f"  matches 2000-{latest_year()}      {len(modern):,}  ({bad} unparseable)")
     print(f"  passing arithmetic     {good:,}  ({100*good/len(modern):.1f}%)")
     print(f"  tour average serve     {avg:.4f}   "
           f"{'ok' if in_band else 'OUT OF BAND -- investigate'}")

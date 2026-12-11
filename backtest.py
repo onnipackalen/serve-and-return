@@ -43,10 +43,10 @@ import sys
 import time
 from collections import defaultdict
 
-from load import load
+from load import load, latest_year
 from ratings import TOUR_AVG
 from weather import conditions
-from features import ROUND_ORDER
+from features import SEQ_ORDER
 import price as P
 import weights as W
 
@@ -102,28 +102,45 @@ def records(y0, y1):
         c = conditions(m.tname, m.tourney_date)
         dens = 0.0 if (c is None or c["indoor"]) else c["density_index"]
         out.append(r + (dens, m.tid, m.rnd))
-    out.sort(key=lambda r: (r[0], r[R_TID], ROUND_ORDER.get(r[R_RND], 9)))
+    # the order matches are played in (a bronze match after the semis:
+    # features.SEQ_ORDER)
+    out.sort(key=lambda r: (r[0], r[R_TID], SEQ_ORDER.get(r[R_RND], 9)))
     return out
 
 
-def elo_baseline(recs, k=24, base=1500.0, decay=1.0):
+def elo_baseline(recs, k=24, base=1500.0, decay=1.0, supp=None):
     """Standard Elo, walk-forward by construction: predict then update.
 
-    K is TUNED on the training split below.  An untuned K=24 scores log loss
-    0.858 -- worse than a coin flip at 63% accuracy -- because it lets
-    ratings run away and prices upsets at near zero.  Beating a crippled
-    baseline would prove nothing, so it gets the same fitting courtesy the
-    real model does.
+    Returns one prediction per row of recs.  supp, when given, is more
+    results (the qualifying and Challenger supplement the ratings are
+    fitted on) that Elo LEARNS from, interleaved by day, and is never
+    scored -- the same courtesy the model gets.
+
+    K is TUNED on the training split below.  Until 2026-12-10 the loser's
+    update read `kb * (0 - pa)`, with pa the WINNER's expected score, so an
+    upset barely moved the favourite and an expected loser was docked
+    heavily; ratings ran away, K=24 scored 0.858 and K=4 "won" the tuning.
+    The loser's expected score is 1 - pa.  Corrected, Elo picks K near 16,
+    and the model's margin over it is about a third of the 0.054 the
+    broken baseline reported.
     """
     R, n, preds = defaultdict(lambda: base), defaultdict(int), []
-    for t, a, b, *_ in recs:
+    seq = [(r[0], 1, i, r[1], r[2]) for i, r in enumerate(recs)]
+    if supp:
+        # supplement rows first on a shared day: a Challenger and a tour
+        # event dated the same week are concurrent, and neither order is
+        # known, so the choice only has to be fixed
+        seq += [(r[0], 0, -1, r[1], r[2]) for r in supp]
+        seq.sort(key=lambda x: (x[0], x[1], x[2]))
+    for t, scored, i, a, b in seq:
         pa = 1.0 / (1.0 + 10 ** ((R[b] - R[a]) / 400.0))
-        preds.append(pa)
+        if scored:
+            preds.append(pa)
         # larger steps while a player is new, smaller once established
         ka = k * (1.0 + 2.0 / (1.0 + n[a] / 10.0))
         kb = k * (1.0 + 2.0 / (1.0 + n[b] / 10.0))
         R[a] += ka * (1 - pa)
-        R[b] += kb * (0 - pa)
+        R[b] -= kb * (1 - pa)
         n[a] += 1; n[b] += 1
     return preds
 
@@ -175,7 +192,7 @@ def gate(tol=1e-9):
     if w is None or "long" not in w:
         print("  no current weights.json -- run: python3 weights.py --rebuild")
         return 1
-    recs = records(2005, 2026)
+    recs = records(2005, None)
     supp = _supplement(recs, None)
     book = _fit_block(recs, supp, w["asof"] + 1, HALF_LIFE, PRIOR_W,
                       TRAIN_YEARS, _age_fn(HALF_LIFE))
@@ -262,6 +279,14 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
     start = recs[0][0] + 365 * 3                    # burn-in
     book, next_refit = None, start
     runs = {}                                       # tid -> event evidence
+    # Round-robin matches waiting to be banked.  A group stage has no usable
+    # order (one date, one round, match_num by player rather than by day),
+    # so banking each right after pricing it let a group match be priced on
+    # results that may have come after it.  They are banked together once
+    # the event moves past the group (its first SF/F), which is what a
+    # knockout round after the group has really seen.  features.build does
+    # the same for the curve inputs.
+    pending = {}                                    # tid -> [rec]
     unconverged = 0
     for idx, r in enumerate(recs):
         t = r[0]
@@ -282,6 +307,9 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
             continue
         a, b = r[W.R_W], r[W.R_L]
         run = runs.setdefault(r[R_TID], {})
+        if r[R_RND] != "RR" and r[R_TID] in pending:
+            for q in pending.pop(r[R_TID]):
+                _bank(book, run, q)
         den = book.overall["den"]
         if den.get(a, 0) >= MIN_PTS and den.get(b, 0) >= MIN_PTS:
             bo, surf, dens = r[W.R_BO], r[W.R_SURF], r[R_DENS]
@@ -301,13 +329,22 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
             yield idx, (out if configs else out[0])
         # bank this match into the event's evidence AFTER pricing it, on
         # every match -- a player below MIN_PTS still played it
-        P.event_bank(book, run, a, b, r[W.R_WSV], r[W.R_WWON],
-                     r[W.R_LSV], r[W.R_LWON])
-        P.event_bank(book, run, b, a, r[W.R_LSV], r[W.R_LWON],
-                     r[W.R_WSV], r[W.R_WWON])
+        if r[R_RND] == "RR":
+            pending.setdefault(r[R_TID], []).append(r)
+        else:
+            _bank(book, run, r)
     if unconverged:
         print(f"  ! {unconverged} refit block(s) had an unconverged fit "
               f"(rule 2)", file=sys.stderr)
+
+
+def _bank(book, run, r):
+    """Bank one finished match into its event's evidence, both sides."""
+    a, b = r[W.R_W], r[W.R_L]
+    P.event_bank(book, run, a, b, r[W.R_WSV], r[W.R_WWON],
+                 r[W.R_LSV], r[W.R_LWON])
+    P.event_bank(book, run, b, a, r[W.R_LSV], r[W.R_LWON],
+                 r[W.R_WSV], r[W.R_WWON])
 
 
 def score(pairs):
@@ -406,8 +443,8 @@ if __name__ == "__main__":
     if "--gate" in sys.argv:
         sys.exit(gate())
     y0 = int(sys.argv[1]) if len(sys.argv) > 1 else 2005
-    recs = records(y0, 2026)
-    print(f"{len(recs):,} rated matches {y0}-2026")
+    recs = records(y0, None)
+    print(f"{len(recs):,} rated matches {y0}-{latest_year()}")
 
     # The ladder: the pricing path with each SHIPPED layer switched on in
     # turn, ending at exactly the shipped config.  A layer fitted_params
@@ -484,19 +521,32 @@ if __name__ == "__main__":
     print("   (<1 = was overconfident, shrink toward 0.5)")
 
     print(f"\n{'='*78}\nTEST  ({len(te):,} matches)")
-    print("\nfit on TRAIN: Elo K")
-    elo_c, best_k, bk = {}, None, 1e9
-    for k in (2, 4, 8, 12, 24):
-        elo_c[k] = elo_baseline(recs, k=k)
+    # Elo learns from the same results the ratings are fitted on (main tour
+    # plus the qualifying/Challenger supplement); the main-tour-only Elo is
+    # kept beside it because every number before 2026-12-10 quoted that one.
+    supp_e = _supplement(recs, None)
+    elo_grid = (4, 8, 12, 16, 20, 24, 32)
+    print("\nfit on TRAIN: Elo K   (main tour + qual/Challenger | main only)")
+    elo_c, elo_m, best_k, bk, best_km, bkm = {}, {}, None, 1e9, None, 1e9
+    for k in elo_grid:
+        elo_c[k] = elo_baseline(recs, k=k, supp=supp_e)
+        elo_m[k] = elo_baseline(recs, k=k)
         ll = logloss([elo_c[k][i] for i in tr])
+        llm = logloss([elo_m[k][i] for i in tr])
         if ll < bk: bk, best_k = ll, k
-        print(f"   K {k:<3}  {ll:.5f}")
-    print(f"   -> {best_k}")
+        if llm < bkm: bkm, best_km = llm, k
+        print(f"   K {k:<3}  {ll:.5f}   {llm:.5f}")
+    print(f"   -> {best_k} | {best_km}")
+    if best_k in (elo_grid[0], elo_grid[-1]):
+        print(f"   ! K={best_k} is at the edge of the grid -- widen it")
 
     sc = best["play_scale"]
     rows = [
         ("coin flip", [0.5] * len(te)),
-        (f"Elo, K={best_k} (match results only)", [elo_c[best_k][i] for i in te]),
+        (f"Elo, K={best_km} (main-tour results only)",
+         [elo_m[best_km][i] for i in te]),
+        (f"Elo, K={best_k} (same results the ratings see)",
+         [elo_c[best_k][i] for i in te]),
         (f"{ladder[0][0]}, form_sd={best['tour_sd']:.3f}",
          [price_tour(tour[i], best["tour_sd"]) for i in te]),
         ("  + calibration",
@@ -605,13 +655,20 @@ if __name__ == "__main__":
         "train_years": TRAIN_YEARS, "test_log_loss": ll_final,
         # the two numbers the app's "the model" tab shows beside the headline
         "test_matches": len(te),
+        # Elo learning from the same results as the ratings (the fair
+        # baseline, since 2026-12-10) and from main-tour results alone (what
+        # every earlier number quoted, with the loser-update bug fixed)
         "elo_log_loss": logloss([elo_c[best_k][i] for i in te]),
+        "elo_main_log_loss": logloss([elo_m[best_km][i] for i in te]),
+        "elo_k_main": best_km,
+        "elo_margin_t": paired_t([elo_c[best_k][i] for i in te],
+                                 shipped_ps)[1],
         "test_log_loss_uncalibrated": ll_uncal,
         "test_log_loss_calibrated": ll_cal,
         "test_ladder": ladder_out,
         "scorable_matches": len(play),
         "news_w": _FP.get("news_w", 1.0),
-        "fitted_on": f"{y0}-2026 walk-forward, train half ({len(tr)} matches)",
+        "fitted_on": f"{y0}-{latest_year()} walk-forward, train half ({len(tr)} matches)",
         "note": verdict + " dens_w is fitted but worth ~0.00006 on "
                 "moneyline -- air density is symmetric, so its value "
                 "should show up on games totals, not match winner. "

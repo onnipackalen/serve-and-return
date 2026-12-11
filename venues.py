@@ -174,6 +174,7 @@ def lookup_key(name):
     Madrid while its country came from Munich is a bug nobody would spot.
     """
     n = norm(name)
+    n = ALIAS.get(n, n)
     if n in VENUES:
         return n
     for key in VENUES:                      # 'Rome Masters' -> 'rome'
@@ -181,6 +182,15 @@ def lookup_key(name):
             if abs(len(n) - len(key)) <= 9:
                 return key
     return None
+
+
+# A city people type for an event the data names otherwise.  The match log
+# calls the season finale "Tour Finals"; typing "Turin" resolved to its own
+# venue key, so it found no matches, carried an Italian home flag the fitted
+# rows never had, and fed the curves nothing (2026-12-10).  Aliases resolve
+# to the event's own key, and the app's venue list leaves them out.
+ALIAS = {"turin": "tour finals", "nitto atp finals": "tour finals",
+         "atp finals": "tour finals"}
 
 
 def lookup(name):
@@ -371,7 +381,7 @@ if __name__ == "__main__":
     from collections import defaultdict
     from load import load
     c, hit = defaultdict(int), defaultdict(int)
-    for m in load(2010, 2026)[0]:
+    for m in load(2010)[0]:
         if not m.has_stats:
             continue
         c[m.tname] += 1

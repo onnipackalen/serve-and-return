@@ -259,6 +259,32 @@ that a price is instant.
 
 ## What actually drives the number
 
+**2026-12-10:** the same data (through 2026-11-24), after a review's fixes:
+**test log loss 0.60905** on 22,390 test matches (43,362 scorable, 20,972
+training; not comparable to 0.60906, the set moved by seven). **The Elo
+baseline was broken until today** — its loser update read the winner's
+expected score, so every Elo figure below (K = 4, 0.663) is the bug. Corrected
+and tuned on the training half:
+
+| baseline, same 22,390 matches | K | log loss | model's margin |
+|---|---|---|---|
+| Elo on the results the ratings see (main tour, qualifying, Challengers) | 20 | 0.61801 | **0.0090**, paired t +6.9 |
+| Elo on main-tour results only | 16 | 0.62767 | 0.0186 |
+
+The first is the fair one. **The curve layer is six curves, −0.00403** (4 folds
+of 4; no curves 0.60836 → 0.60433): `event_gwp` and `event_sets_lost` had
+earned their place only through a round-robin leak (a player's later group
+match overwrote the earlier one's feature row, its own result included, 837
+rows) and were dropped; re-asked on the clean cache they add −0.00001 and
++0.00008. Paired on 22,984 identical matches, what ships now against what
+shipped before is +0.00142 at t +7.4 (both halves) — the leak's value going
+away, not a model change; before the curves the walk-forward price moved
++0.00010, all of it in the 1,130 round-robin and bronze matches. Path sweep:
+in-event update off +0.00122 (t −4.18; +0.00132 before the walk stopped
+banking a group into its own matches), every other layer unchanged. Band
+surprise +0.0007 / +0.0042 / +0.0185 on 14,371; deficit to the closing line
+0.0130 / 0.0201 / 0.0307. Market gap 2025 +0.01833, 2024 +0.02011.
+
 **2026-12-07:** data through 2026-11-24 (the Davis Cup Finals), same path and
 constants (`prior_evidence` 150 since 2026-11-15): **test log loss 0.60906** on
 22,383 test matches (43,355 scorable, 20,972 training) against **0.66323** for
@@ -303,7 +329,7 @@ shipped 7. The ladder, each layer measured with the ones before it present:
 | model | test log loss | vs previous | paired t |
 |---|---|---|---|
 | coin flip | 0.69315 | | |
-| Elo, K = 4, results only | 0.66280 | | |
+| Elo, K = 4, results only (the broken baseline; see 2026-12-10) | 0.66280 | | |
 | one tour-wide rating, form_sd 0.040 | 0.61418 | | |
 | one tour-wide rating + calibration | 0.61425 | +0.00007 | −2.70 |
 | per-player surface weights + form (scale 0.70) | 0.61066 | | |

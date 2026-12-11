@@ -102,13 +102,17 @@ def main():
     model_p = {}
     for idx, tup in B.walk_forward(recs, player_mode=True):
         day, w_id, l_id = recs[idx][0], recs[idx][1], recs[idx][2]
-        model_p[(day, w_id, l_id)] = B.price_player(
+        # keyed by the match, round included: a group match and a final
+        # between the same two players share (day, winner, loser)
+        model_p[(day, recs[idx][B.R_TID], recs[idx][B.R_RND],
+                 w_id, l_id)] = B.price_player(
             tup, scale, style_w=0.0, h2h_w=0.0, dens_w=dens_w)
     print(f"  priced {len(model_p):,} matches")
 
     rows = []
     for o, m in pairs:
-        key = (to_day(m["date"].strftime("%Y%m%d")), m["w_id"], m["l_id"])
+        key = (to_day(m["date"].strftime("%Y%m%d")), m["tid"], m["round"],
+               m["w_id"], m["l_id"])
         mp = model_p.get(key)
         if mp is None:
             continue

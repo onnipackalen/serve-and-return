@@ -30,7 +30,7 @@ import backtest as B
 import fastgames as FG
 from features import score_parts
 from fit import to_day
-from load import load
+from load import load, latest_year
 
 INCOMPLETE = ("RET", "W/O", "DEF", "WEA", "ABN", "Walkover", "Default", "UNK")
 
@@ -45,7 +45,7 @@ def realised_games(score):
 
 def main():
     y0 = int(sys.argv[1]) if len(sys.argv) > 1 else 2015
-    y1 = 2026
+    y1 = None
     matches, _ = load(y0 - 3, y1)
     truth = {}
     for m in matches:

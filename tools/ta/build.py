@@ -41,7 +41,9 @@ def _archive_cut(root=None):
 
 
 CUT = os.environ.get("TA_CUT") or _archive_cut()
-SACK = "data/sackmann/atp"
+# anchored to this file: a relative path read NOTHING when the script ran
+# from anywhere but the repository root, and every player was then minted
+SACK = os.path.join(os.path.dirname(os.path.dirname(S)), "data", "sackmann", "atp")
 
 COLUMNS = ("tourney_id,tourney_name,surface,draw_size,tourney_level,"
            "tourney_date,match_num,winner_id,winner_seed,winner_entry,"
@@ -140,17 +142,87 @@ def split_result_full(res):
 
 
 def load_sackmann():
-    """name -> id, plus the full display name for every known player."""
-    ids = {}
-    for p in sorted(glob.glob(os.path.join(SACK, "atp_matches_[0-9]*.csv"))):
-        if int(re.search(r"(\d{4})", os.path.basename(p)).group(1)) < 2015:
-            continue
-        for r in csv.DictReader(open(p)):
-            for who in ("winner", "loser"):
-                n = r[f"{who}_name"]
-                if n:
-                    ids[n] = r[f"{who}_id"]
-    return ids
+    """name -> id for every player the archive knows.
+
+    The main-tour and the qualifying and Challenger files since 2015, names
+    with their whitespace normalised, and where one name carries two ids the
+    one seen most RECENTLY wins: the archive itself splits a few players
+    ("Lui Maxted" 210085, two rows in 2021; "Lui Maxted " 210747, seventeen
+    to 2026, same birth date), and new matches belong to the active one.
+    Until 2026-12-10 only the main tour was read, so a player whose first
+    tour-level match came after the archive froze was minted a synthetic id
+    -- 33 of 34 such players already had a real one with Challenger history
+    (Krumich 209322, 131 rows).  The first fix read the qualifying files
+    oldest first and kept the first id, which gave ten names their stale id
+    (Jack Kennedy's 2026 US Open went to an id with one match in 2024).
+    """
+    seen = {}                                   # name -> {id: newest date}
+    for pat in ("atp_matches_[0-9]*.csv", "atp_matches_qual_chall_[0-9]*.csv"):
+        for p in sorted(glob.glob(os.path.join(SACK, pat))):
+            if int(re.search(r"(\d{4})", os.path.basename(p)).group(1)) < 2015:
+                continue
+            for r in csv.DictReader(open(p)):
+                d = r.get("tourney_date") or ""
+                for who in ("winner", "loser"):
+                    n = " ".join((r[f"{who}_name"] or "").split())
+                    i = r[f"{who}_id"]
+                    if n and i:
+                        by = seen.setdefault(n, {})
+                        if d > by.get(i, ""):
+                            by[i] = d
+    return {n: max(by, key=lambda i: (by[i], i)) for n, by in seen.items()}
+
+
+def fold(n):
+    """A name as a lookup key: case and punctuation do not identify anyone
+    ("Niels Mcdonald" on one page, "Niels McDonald" in the archive)."""
+    return re.sub(r"[^a-z0-9]", "", n.lower())
+
+
+def mint_id(name):
+    """A synthetic id for a player the archive has never seen: a hash of
+    the folded name, so the same person gets the same id in every build.
+
+    Until 2026-12-10 it was 900001 + the name's position in THIS build's
+    sorted list of newcomers, and merge_previous keeps rows from earlier
+    builds as they were -- so one debutant sorting first renumbered
+    everyone, 900022 was Krumich, McDonald and Kandil at once, and six
+    players were split across two ids.  Seven digits starting with 9,
+    clear of the archive's six-digit ids.
+    """
+    import hashlib
+    h = int(hashlib.sha1(fold(name).encode()).hexdigest(), 16)
+    return f"9{h % 10**6:06d}"
+
+
+class Names:
+    """Every printed name -> (the archive's spelling, its id).  The one
+    place a reconstructed row's player identity comes from, used for new
+    rows and to re-key the rows kept from the previous file."""
+
+    def __init__(self, ids=None, seed=()):
+        self.ids = load_sackmann() if ids is None else ids
+        self._fold = {}
+        for n, i in self.ids.items():
+            self._fold.setdefault(fold(n), {})[i] = n
+        # one spelling per minted player: the id is a hash of the FOLDED
+        # name, so two spellings would share an id and the id gate would
+        # refuse the file.  Seeded with the names already on disk, so the
+        # spelling a player was first written under keeps winning.
+        self._minted = {}
+        for n in seed:
+            self.canon(n)
+
+    def canon(self, name):
+        name = " ".join((name or "").split())   # "Joaquin  Aguilar Cardozo "
+        if name in self.ids:
+            return name, self.ids[name]
+        hit = self._fold.get(fold(name))
+        if hit and len(hit) == 1:
+            (i, n), = hit.items()
+            return n, i
+        name = self._minted.setdefault(fold(name), name)
+        return name, mint_id(name)
 
 
 def key_to_name(ids):
@@ -179,18 +251,20 @@ def observed_names():
     return seen
 
 
-def mint_ids(names, known):
-    """Stable synthetic ids for players the archive has never seen.
-
-    They must be distinct: a blank id would merge every new player into one
-    phantom that accumulates all their points.
-    """
-    new = sorted(n for n in names if n not in known)
-    return {n: str(900001 + i) for i, n in enumerate(new)}
+def previous_names(path=None):
+    """Every player name in the reconstruction already on disk."""
+    path = path or os.path.join(os.path.dirname(os.path.dirname(S)), "data",
+                                "manual_matches.csv")
+    if not os.path.exists(path):
+        return []
+    with open(path, newline="", encoding="utf-8") as fh:
+        return [r[f"{w}_name"] for r in csv.DictReader(fh)
+                for w in ("winner", "loser") if r.get(f"{w}_name")]
 
 
 def main():
-    ids = load_sackmann()
+    names = Names(seed=previous_names())
+    ids = names.ids
     k2n = key_to_name(ids)                       # archive spelling wins
     for k, n in observed_names().items():        # then what other pages print
         k2n.setdefault(k, n)
@@ -218,6 +292,7 @@ def main():
             # the url key is exact; the printed name varies between pages
             opp = k2n.get(row["opp_key"]) or clean(ltxt if owner_won else wtxt)
             me = owner or clean(wtxt if owner_won else ltxt)
+            opp, me = names.canon(opp)[0], names.canon(me)[0]
             mkey = (d, row["tourney"], row["round"], frozenset((me, opp)))
             mine, theirs = (wpre, lpre) if owner_won else (lpre, wpre)
             sides.setdefault(mkey, {})[me] = {
@@ -226,9 +301,9 @@ def main():
                 "opp_seed": theirs[0], "opp_entry": theirs[1]}
     everyone = {n for v in sides.values() for n in v}
     everyone |= {s["opp"] for v in sides.values() for s in v.values()}
-    ids.update(mint_ids(everyone, ids))
+    ids = {n: names.canon(n)[1] for n in everyone}
     return sides, ids, dict(unknown=unknown_key, upcoming=upcoming,
-                            prelim=prelim, nonmain=nonmain)
+                            prelim=prelim, nonmain=nonmain, names=names)
 
 
 if __name__ == "__main__":

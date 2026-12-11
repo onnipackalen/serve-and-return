@@ -31,7 +31,7 @@ SCALES = (0.6, 0.75, 0.85, 1.0, 1.2, 1.4)
 
 
 if __name__ == "__main__":
-    recs = records(2005, 2026)
+    recs = records(2005, None)
     print(f"{len(recs):,} matches\n")
 
     store = {}

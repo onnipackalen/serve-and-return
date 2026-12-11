@@ -26,6 +26,7 @@ import json
 import sys
 import time
 
+from load import latest_year
 from backtest import (records, walk_forward, price_tour, price_player,
                       logloss, score, fit_calibration, apply_cal)
 
@@ -53,8 +54,8 @@ def best_form(preds, tr, player, grid):
 
 if __name__ == "__main__":
     y0 = int(sys.argv[1]) if len(sys.argv) > 1 else 2005
-    recs = records(y0, 2026)
-    print(f"{len(recs):,} matches {y0}-2026\n")
+    recs = records(y0, None)
+    print(f"{len(recs):,} matches {y0}-{latest_year()}\n")
 
     print("STAGE 1 -- wide grid, tour-wide mode")
     store = {}
@@ -140,6 +141,6 @@ if __name__ == "__main__":
         fp = {}
     fp.update({"half_life_days": hl, "prior_weight": pw, "train_years": yrs,
                "form_scale": sc, "calibration_b": b, "test_log_loss": tll,
-               "tuned_on": f"{y0}-2026 walk-forward, train half only"})
+               "tuned_on": f"{y0}-{latest_year()} walk-forward, train half only"})
     json.dump(fp, open("fitted_params.json", "w"), indent=2)
     print("\nwrote fitted_params.json")

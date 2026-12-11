@@ -4030,3 +4030,176 @@ is 568, not 651; and the 0.62201 / 0.62214 difference has a different cause
 from the one first given (above). Rule-shaped: **quote a fitted weight with
 its standard error, and say "indistinguishable from zero" when it is.**
 `blend.py` prints the errors now so the claim can be re-derived.
+
+## Session 2026-12-10 — a review, and the live-path fixes it asked for
+
+**The review.** The user asked for the project's flaws and how to improve
+them. Eight read-only reviewers (estimator, pricing maths, harness and
+statistics, curves and band, data pipeline, app and site, engineering and
+docs, modelling strategy) and a completeness critic produced 74 findings; each
+went to its own skeptic, told to refute it. None was refuted; 29 were
+confirmed only in part. Ranked in `cache/review-20261210/summary.md`, full
+detail and evidence scripts beside it. The user approved fixing the live-path
+items the same day: the in-event update, the year cap, the round-robin leak,
+the Elo baseline, the minted player ids and the app's second-match bugs.
+Left, and now Next steps 0, 2 and 3: the stopped qualifying/Challenger
+supplement, `--date` prices that include the event's later rounds, and the
+totals plumbing.
+
+**1. The in-event update ran two days in seven, and double-counted.**
+`price.event_update` decided "historical" by comparing the weights' as-of day
+with the wall clock, and both live callers passed no round, so from the second
+day after a refit it returned nothing; on the public site it read the
+visitor's clock. When it did run, it banked the event's earlier rounds on top
+of a `weights.json` that already contained them. Now a Book knows it is live
+from how it was built (`Book.live`, which survives the pickle), and a live
+price at a running event prices from the ratings as of the event's start − 1
+(`Book.before`, cached per day as `cache/weights_{day}.json`, rebuilt when
+older than `weights.json`) plus every completed round with stats banked: the
+harness's own block (rule 19). `price.event_context` replaces
+`event_update`; it says why it did nothing (historical without a round, no
+serve stats) instead of the old false "no serve stats". An explicit date no
+longer silently takes `weights.json` when it is within seven days. A seventh
+gate, `price.py --gate`, prices the newest event with stats at start + 2 and
+asks for the identical answer with the clock moved 3 and 40 days. The site
+build ships the pre-event Books for every event within 21 days, and two
+golden questions at that event.
+
+**2. The year 2026 was hard-coded.** `load(y1=2026)`, `match_log(y1=2026)`
+and ~20 callers would have dropped every 2027 row from everything but the
+ratings at the first January refresh. `load.latest_year()` is the newest
+season on disk (yearly files and the reconstruction); `y1=None` means it,
+everywhere. Checked with three rows dated 2027-01-04 in a scratch data dir.
+
+**3. The round-robin leak.** `features.build` keyed rows by (event, round,
+player): one row per player per round, and a round robin has three matches in
+one round. Later rows overwrote earlier ones, and 837 rows of the residual
+cache carried their own result in `event_gwp` / `event_sets_lost`. Rows are
+now keyed per match (`features.key(tid, rnd, pid, opp)`, read through
+`features.row`), and an RR match sees none of its group's other RR matches:
+the archive's `match_num` runs by player, not by day, and the reconstruction
+has none, so the order cannot be known. The walk-forward defers banking RR
+matches into the in-event update until the event's first knockout match, for
+the same reason. Gate: two rows per distinct match (the archive holds two
+verbatim duplicate Davis Cup rubbers, so distinct). One tournament resolver,
+`features.event_key` (venue key, numbered editions kept apart, Turin an alias
+of the Tour Finals), now serves the workload, the event run and the update:
+`--at Cincinnati` used to drop the event curves and the update.
+
+**4. Elo.** The loser update read the winner's expected score
+(`R[b] += k·(0 − pa)`), so ratings ran away and the tuning picked K = 4 because
+every larger K scored worse. Fixed, the grid is (4, 8, 12, 16, 20, 24, 32) and
+warns at an edge, and Elo now learns from the same qualifying and Challenger
+rows the ratings do (interleaved by day, scored on the main-tour test set
+only); results-only Elo is kept as a second row.
+
+**6. Minted ids.** A reconstructed player not in the main-tour files got
+`900001 + position in this build's sorted list`: 8 ids named two or three
+people (900022 was Krumich, McDonald and Kandil) and 6 players had two ids.
+`tools/ta/build.Names` resolves a name through the main and qual_chall files
+(exact, then a unique accent/case/punctuation-folded match) and mints a
+hash of the folded name otherwise (`9xxxxxx`, stable across builds). The
+existing file was re-keyed once through `emit.recanon` (36 player-ids changed,
+nothing else; 4 players remain minted), and `emit.id_gate` refuses to write a
+file with an id under two names or a name under two ids. `fit.name_map` now
+names players from the reconstruction and the qual_chall files too: 21 rated
+players at ≥ 1,500 points had no name and could not be priced by name.
+
+**7. The app.** Typing a second pair kept the first pair's entry codes and
+both odds (a stale `Q` is 3–4 points); "Cerundolo ↵ Cerundolo ↵" left B empty
+and ↑/↓ then Enter never worked, because the roster timer was never reset and
+every Enter rebuilt the list. Both fixed, and the highlight starts on the first
+player not already in a slot. A live price now warns when its ratings are more
+than 10 days old (CLI, app header and flag). Checked in the browser pane.
+
+**The fixes, reviewed before they were measured.** With the chain half run,
+the diff went to four reviewers (features and harness; the live price; data,
+ids and years; app, Elo and venues), each finding to a skeptic told to refute
+it. 14 of 16 held; the chain was stopped and run again after them.
+
+- *A drift the fix created.* The harness stopped banking a round-robin group
+  into its own group matches; the live price still did. At the Davis Cup
+  Finals, Musetti v Cobolli went from 0.736 (what the walk prices) to 0.767
+  live, and the new gate *required* the update to fire there. Now
+  `features.group_match` decides, for the live update, the curve inputs and
+  the band alike: a group match (the round says so, or the event has logged
+  only group matches) sees none of its group; a knockout match sees all of
+  it. `--round` reaches the price (it was "recorded only"), the app has a
+  round control (auto / group / knockout), and the gate prices a knockout
+  match (must fire), a group match and an all-group event with no round
+  (must not), each with the clock moved.
+- *The base by event, not by pair.* A live price used pre-event ratings only
+  when one of the two had already played there; a first-round pair at a
+  running event got `weights.json`, which holds the event's other results.
+  Every pair at a running event now prices from `Book.before(start)`, and
+  the site ships one for every running event, stats or not.
+- *An explicit date of today* was treated as historical and lost the update;
+  a dated Book on or after the newest match in the data is live.
+- *The resolver kept the stale id* when the archive splits one player across
+  two ids (it read the qualifying files oldest first): ten names, among them
+  Jack Kennedy, whose 2026 US Open row went to an id with one match in 2024.
+  It now keeps the id seen most recently, with whitespace normalised; the
+  file was re-keyed again (two cells). Minted players keep one spelling.
+- *Two pairings still keyed a match by (day, winner, loser)*, so a group
+  match and a final between the same two players shared a key: the curve
+  cache gave the group match the final's features (2024 Tour Finals, Sinner
+  v Fritz), and the market check and `disagree.py` the final's price. Keyed
+  by the round as well, as is `round_effect.py`.
+- *Bronze matches sorted first*, so the Olympics banked the bronze match
+  before the first round. `features.SEQ_ORDER` puts it after the semi-finals
+  for every walk (`round_order`, a feature, is unchanged); the features gate
+  now checks the Olympics' opening rounds.
+- *The Elo supplement walked each Challenger backwards*: the 2024-2026 files
+  list events final-first and the loader kept file order within a day.
+  `load.qc_records` now sorts by event and played round.
+- *The app's new highlight* skipped from an exact match already in a slot to
+  a fuzzier hit ("Sinner ↵" put Maik Steiner in A); it now moves only to an
+  equally good match under another name. A pasted link kept the previous
+  match's entry codes, odds and tournament; it now resets everything it does
+  not carry. "Turin" sets the surface as "Tour Finals" does. The staleness
+  warning names the real refresh, and the public copy does not tell visitors
+  to run a command.
+- `disagree.py build` defaults to the three seasons up to the newest on disk.
+
+**Measured, after both rounds (chain on the same data through 2026-11-24;
+ALL GATES PASS, seven gates).** 0.60905 on 22,390 test matches (43,362
+scorable; seven more than 2026-12-07, from the id remap). Elo, corrected: K
+over (4 … 32) tuned on the train half picks 20 for Elo fed the same results as
+the ratings (0.61801) and 16 for main-tour-only Elo (0.62767); neither at the
+edge of the grid. **The model's margin over the fair Elo is 0.0090 at paired
+t +6.9**, not 0.054. Path sweep: every layer the same sign and size, the
+in-event update now +0.00122 to switch off (t −4.18) against +0.00132.
+
+Paired against the original residual cache (`curvepair.py`, rule 33). Before
+the curves, 28,730 identical matches: +0.00010 at t +2.3 (halves +0.00008 /
++0.00012); split by round, all of it is in the 1,130 round-robin and bronze
+matches (+0.00255, t +2.3) and none in the other 27,600 (+0.00000, t 0.2) —
+the walk no longer banks a group result it could not have known came first,
+and the id remap moved no scored price. After the curves, 22,984 identical
+matches, each cache with its own curves on rolling folds:
+
+| | log loss | vs before | t |
+|---|---|---|---|
+| shipped before: eight curves on the leaky cache | 0.60319 | | |
+| eight curves on the clean cache | 0.60470 | +0.00151 | |
+| **six curves on the clean cache (ships)** | **0.60461** | **+0.00142** | **+7.4** |
+
+Both halves agree (+0.00099 t 3.7, +0.00186 t 6.7). That is the leak's value
+going away, not a loss: the old number scored some rows on their own result.
+Six against eight on the clean cache is −0.00009 at t −0.8 with the halves
+disagreeing (−0.00027 / +0.00010) — the drop is parsimony that costs nothing,
+not a gain. The chain's own numbers: six curves −0.00403, 4/4 folds (no curves
+0.60836 → 0.60433; k = 1.25 −0.00400, 1.5 −0.00357, the train-chosen scale
+0.60463, so k stays 1); leave-one-out entry +0.00097, age +0.00090,
+resid_prior +0.00080, matches_28d +0.00079, form_spw +0.00017, home +0.00014;
+forward selection re-asks the two dropped curves every chain (−0.00001,
++0.00008). Band surprise +0.0007 / +0.0042 / +0.0185 on 14,371 (LOW up from
++0.0155 on 14,368; not traced -- one candidate is that a later group match
+now reads as a first match back for `comeback`, as a live price does); deficit to the closing line 0.0130 / 0.0201 / 0.0307, GOOD copied into
+`MEASURED_DEFICIT`. Market gap 2025 +0.01833 (0.62206 vs 0.60373), 2024
++0.02011 (0.60567 vs 0.58556).
+
+**Not done, on purpose.** The supplement (review #5) needs the frags emitted
+to a second merged file and a paired measurement; `--date` still lets the
+ratings see the event's later rounds (#8); the totals path (#9). All three are
+at the top of Next steps.

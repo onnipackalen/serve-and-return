@@ -180,13 +180,40 @@ def require_data(what="this command"):
         "  Set TENNIS_DATA to point somewhere else.")
 
 
-def load(y0=1968, y1=2026, qual_chall=False, manual=True):
+def latest_year():
+    """The newest season on disk: the archive's yearly files and the manual
+    file's newest tourney_date, whichever is later.
+
+    Until 2026-12-10 every caller passed a literal 2026 as the last year, so
+    the first 2027 refresh would have fed 2027 to the ratings (weights.build
+    takes its year from the as-of date) and to nothing else -- not the
+    in-event update, the curve inputs, the entry codes or the band.  Callers
+    now pass y1=None, which means this.
+    """
+    years = [int(os.path.basename(p)[12:16]) for p in glob.glob(
+        os.path.join(DATA_DIR, "atp_matches_[0-9][0-9][0-9][0-9].csv"))]
+    if os.path.exists(MANUAL):
+        with open(MANUAL, newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                y = (r.get("tourney_date") or "")[:4]
+                if y.isdigit():
+                    years.append(int(y))
+    return max(years) if years else dt.date.today().year
+
+
+def load(y0=1968, y1=None, qual_chall=False, manual=True):
     """Yields Match objects. Main tour only unless qual_chall=True.
+
+    y1=None (the default, and what every live caller passes) means the
+    newest season on disk -- see latest_year.  A literal year is only for a
+    deliberate cut.
 
     Also merges data/manual_matches.csv if present -- same 49-column schema,
     for results newer than the mirror's last snapshot.  Blank stat columns
     are fine; such rows load but do not contribute to ratings.
     """
+    if y1 is None:
+        y1 = latest_year()
     pat = "atp_matches_qual_chall_%d.csv" if qual_chall else "atp_matches_%d.csv"
     out, bad = [], 0
     for year in range(y0, y1 + 1):
@@ -366,7 +393,7 @@ LEVEL_SERVE = {"C": 0.6109, "A": 0.6243, "G": 0.6242, "M": 0.6242}
 MAIN_SERVE = 0.6374
 
 
-def qc_records(y0, y1, k=1.0):
+def qc_records(y0, y1=None, k=1.0):
     """Qualifying and Challenger matches ALONE, on the main-draw scale.
 
     Returned separately from the tour so they can supplement what the
@@ -387,8 +414,19 @@ def qc_records(y0, y1, k=1.0):
     played on, so the three stages still sum to the single number.
     """
     from fit import to_day
+    from features import SEQ_ORDER
     out = []
-    for m in load(y0, y1, qual_chall=True, manual=False)[0]:
+    # in the order the matches were PLAYED: qualifying, then the draw.  The
+    # 2024-2026 files list almost every Challenger final-first (Canberra
+    # 2025: F, SF, QF, R16, R32, Q2, Q1), and the sort below keeps file
+    # order within a day, so anything that walks the supplement forward --
+    # the Elo baseline does -- walked each event backwards.  The rating fit
+    # does not depend on order.
+    qo = {"Q1": -4, "Q2": -3, "Q3": -2, "Q4": -1}
+    ms = sorted(load(y0, y1, qual_chall=True, manual=False)[0],
+                key=lambda m: (m.tourney_date, m.tid,
+                               qo.get(m.rnd, SEQ_ORDER.get(m.rnd, 9))))
+    for m in ms:
         if not m.has_stats:
             continue
         base = LEVEL_SERVE.get(m.level)

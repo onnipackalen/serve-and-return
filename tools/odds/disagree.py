@@ -30,11 +30,16 @@ sys.path.insert(0, ROOT)
 CACHE = os.path.join(HERE, "disagree_cache.json")
 
 
-def build(years=(2024, 2025, 2026)):
+def build(years=None):
     import backtest as B
     import features as F
     from fit import to_day
-    from load import load
+    from load import load, latest_year
+    if years is None:
+        # the three seasons up to the newest on disk; a season without an
+        # odds file is skipped below
+        hi = latest_year()
+        years = (hi - 2, hi - 1, hi)
     from join import archive_matches, join
     from load_odds import load_season, devig
 
@@ -48,7 +53,11 @@ def build(years=(2024, 2025, 2026)):
     model_p, den_at = {}, {}
     blk = {}
     for idx, tup in B.walk_forward(recs, player_mode=True, book_out=blk):
-        key = (recs[idx][0], recs[idx][1], recs[idx][2])
+        # the round is part of the match: a group match and a final between
+        # the same two players share (day, winner, loser), and the final's
+        # price (with the group banked) overwrote the group match's
+        key = (recs[idx][0], recs[idx][B.R_TID], recs[idx][B.R_RND],
+               recs[idx][1], recs[idx][2])
         model_p[key] = B.price_player(
             tup, scale, style_w=0.0, h2h_w=0.0, dens_w=dens_w)
         # service points behind each rating AS OF THIS MATCH.  This used to
@@ -68,13 +77,14 @@ def build(years=(2024, 2025, 2026)):
         arch = archive_matches(year - 1, year + 1)
         pairs, _f, _u = join(odds, arch)
         for o, m in pairs:
-            key = (to_day(m["date"].strftime("%Y%m%d")), m["w_id"], m["l_id"])
+            key = (to_day(m["date"].strftime("%Y%m%d")), m["tid"], m["round"],
+                   m["w_id"], m["l_id"])
             mp = model_p.get(key)
             bp = devig(o["psw"], o["psl"])
             if mp is None or bp is None:
                 continue
-            fw = feats.get((m["tid"], m["round"], m["w_id"]), {})
-            fl = feats.get((m["tid"], m["round"], m["l_id"]), {})
+            fw = feats.get(F.key(m["tid"], m["round"], m["w_id"], m["l_id"]), {})
+            fl = feats.get(F.key(m["tid"], m["round"], m["l_id"], m["w_id"]), {})
             rows.append({
                 "mp": mp, "bp": bp, "round": m["round"], "year": year,
                 "tname": m["tname"], "best_of": o["best_of"],

@@ -231,7 +231,7 @@ def trait_reliability(rows, min_n=40, seed=0):
     return out
 
 
-def build_cache(y0=2015, y1=2026):
+def build_cache(y0=2015, y1=None):
     import backtest as B
     import features as F
     # The measured-and-rejected opponent-calibre covariates are off in
@@ -245,9 +245,15 @@ def build_cache(y0=2015, y1=2026):
     matches, _bad = load(y0 - 3, y1)
     matches = [m for m in matches if m.tourney_date >= f"{y0-3}0101"]
     feats = F.build(matches)
+    # keyed by the MATCH, round included: the same two players can meet
+    # twice at one event (a group match and the final), and keying on
+    # (day, winner, loser) gave one of them the other's feature row -- the
+    # final's, with the group match's own result in it (2024 Tour Finals).
+    # The Davis Cup's verbatim repeats still share a key; they are one match.
     meta = {}
     for m in matches:
-        meta.setdefault((to_day(m.tourney_date), m.w_id, m.l_id), []).append(m)
+        meta.setdefault((to_day(m.tourney_date), m.tid, m.rnd, m.w_id, m.l_id),
+                        []).append(m)
 
     # The residuals these curves correct must come from THE MODEL THAT
     # SHIPS, or every curve corrects errors the shipped estimator does not
@@ -263,12 +269,14 @@ def build_cache(y0=2015, y1=2026):
     dens_w = B._FP.get("dens_w", 0.0)
     # Elo on the same records, walk-forward by construction, so its opinion
     # of every match can be held against the point model's (elo_vs_model)
-    elo = B.elo_baseline(recs, k=B._FP.get("elo_k", 4))
+    elo = B.elo_baseline(recs, k=B._FP.get("elo_k", 16),
+                         supp=B._supplement(recs, None))
     rows = []
     blk = {}                       # the block each match was priced from
     for idx, tup in B.walk_forward(recs, book_out=blk):
         day, w_id, l_id = recs[idx][0], recs[idx][1], recs[idx][2]
-        cand = meta.get((day, w_id, l_id))
+        cand = meta.get((day, recs[idx][B.R_TID], recs[idx][B.R_RND],
+                         w_id, l_id))
         if not cand:
             continue
         m = cand[0]
@@ -283,7 +291,7 @@ def build_cache(y0=2015, y1=2026):
         sd = {w_id: tup[3], l_id: tup[4]}
         for pid, p, actual, e in ((w_id, p_w, 1, elo[idx]),
                                   (l_id, 1 - p_w, 0, 1 - elo[idx])):
-            f = feats.get((m.tid, m.rnd, pid), {})
+            f = F.row(feats, m, pid)
             # the player's id, so anything PER-PLAYER can be measured on this
             # cache instead of guessed at from proxies.  confidence.py has a
             # comment apologising for its absence; a per-player slope cannot
@@ -601,8 +609,14 @@ def antisym(rows, names, folds=4, mode="add", quiet=False,
 # rolling-fold antisymmetric harness (`antisym --logit`), not on its own
 # single-split number, because near-substitutes cancel: `home` and `home_km`
 # are individually positive and together worth exactly nothing.
-ADOPTED = ["matches_28d", "event_gwp", "event_sets_lost", "home",
-           "age", "form_spw", "resid_prior", "entry"]
+#
+# event_gwp and event_sets_lost were in it until 2026-12-10, and earned their
+# place only through a leak: a round-robin row was keyed per ROUND, so a
+# player's later group match overwrote the earlier one with its own result
+# in it (features.key).  On the leak-free cache event_gwp is dead weight
+# (+0.00001 to drop) and event_sets_lost hurts the set (-0.00008).  The
+# in-event RATING update (price.event_context) is a separate layer and stays.
+ADOPTED = ["matches_28d", "home", "age", "form_spw", "resid_prior", "entry"]
 
 OUT = os.path.join(ROOT, "fitted_curves.json")
 TRAITS = os.path.join(ROOT, "data", "player_traits.json")
@@ -698,7 +712,19 @@ def write(rows, names=None, k=None):
             "that fitted the ratings), shrunk toward zero by n/(n+%g), and "
             "validated on rolling time folds with the adjustment applied "
             "ANTISYMMETRICALLY and in LOG-ODDS, which is how price.py "
-            "applies them. Worth -0.00539 nats out of sample (2026-12-07, data through "
+            "applies them. SIX curves since 2026-12-10: worth -0.00403 nats out of sample "
+            "(data through 2026-11-24, 57,484 player-rows, 4 folds of 4; no curves 0.60836 -> "
+            "0.60433; k=1.25 -0.00400, k=1.5 -0.00357, the train-chosen scale 0.60463 -- k "
+            "stays 1). Cost of dropping (2026-12-10): entry +0.00097, age +0.00090, "
+            "resid_prior +0.00080, matches_28d +0.00079, form_spw +0.00017, home +0.00014. "
+            "event_gwp and event_sets_lost were dropped that day: both had earned their "
+            "place only through a ROUND-ROBIN LEAK (features.key was one row per player per "
+            "round, so a later group match overwrote the earlier one with its own result in "
+            "it, 837 rows). On the leak-free cache event_gwp adds -0.00001 and "
+            "event_sets_lost +0.00008 (re-asked every chain, `curves.py add`); dropping both "
+            "is -0.00009 at t -0.8 on 22,984 identical matches. The eight-curve figures below "
+            "were all measured with that leak in the cache and overstate the layer: "
+            "-0.00539 (2026-12-07, data through "
             "2026-11-24, 57,470 player-rows; -0.00530 on 2026-11-11, data through 2026-11-08; "
             "-0.00541 on 2026-09-15 at the 7-day cadence "
             "with the age-dependent prior, -0.00738 with the flat own prior, "

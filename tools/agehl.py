@@ -144,7 +144,7 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "compare"
 
     if cmd == "run":
-        recs = records(2005, 2026)
+        recs = records(2005, None)
         print(f"{len(recs):,} rated matches; birthdays for "
               f"{len(BIRTHDAYS):,} players", flush=True)
         if not BIRTHDAYS:
@@ -157,7 +157,7 @@ def main():
                 pickle.dump(preds, fh)
         return 0
 
-    recs = records(2005, 2026)
+    recs = records(2005, None)
     store = {}
     for fn in sorted(os.listdir(OUT)):
         if not fn.endswith(".pkl"):

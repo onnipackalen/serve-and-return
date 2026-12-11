@@ -93,7 +93,7 @@ def main():
         sys.exit("no weights.json -- run: python3 tennis.py fit")
     serve, ret, rbar = w["overall"]["serve"], w["overall"]["ret"], 1 - TOUR_AVG
 
-    raw, _ = load(2015, 2026)
+    raw, _ = load(2015)
     recs = [(to_day(m.tourney_date), m.w_id, m.l_id, m.w_svpt, m.w_won,
              m.l_svpt, m.l_won) for m in raw if m.has_stats]
     recs.sort(key=lambda r: r[0])

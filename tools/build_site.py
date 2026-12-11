@@ -50,6 +50,22 @@ S = app.STATE
 print(f"state: {len(S.book.names):,} players, {len(S.matches):,} matches, "
       f"as of {P.asof_date(S.book)} ({time.time() - t0:.0f}s)")
 
+# ---- the ratings a live price at a running event is priced from (price.
+# Book.before): the browser has no archive to derive them, so every event
+# still running as of the as-of day ships its own -- with serve stats or
+# without, since every pair at a running event prices from before it began
+import collections                                              # noqa: E402
+import features as F                                            # noqa: E402
+_starts = collections.Counter()
+for m in S.matches:
+    d = F._day(m.tourney_date)
+    if 0 <= S.book.asof - d <= 21:
+        _starts[d] += 1
+for d in sorted(_starts):
+    S.book.before(d)
+print(f"pre-event ratings shipped for {len(S.book._before)} event start(s): "
+      + ", ".join(str(P.asof_date(b)) for b in S.book._before.values()))
+
 # ---- questions: warm every cache a route can fill, and record the answers
 top = [r["id"] for r in S.roster if r["pts"] >= 1500][:8]
 thin = [r["id"] for r in S.roster if r["pts"] < 50][:2]
@@ -67,6 +83,16 @@ for a, b in pairs:
                          ("", 3, ""), ("hard", 3, "Paris")]:
         q = f"a={a}&b={b}&surface={surf}&best_of={bo}" + (f"&at={at}" if at else "")
         qs += [("/api/price", q), ("/api/price", q + "&curves=0"), ("/api/sim", q)]
+# and one pair at the newest event with serve stats, so the in-event update
+# (priced from the shipped pre-event ratings) is among the checked answers
+_ev = [m for m in S.matches if m.has_stats and _starts and F._day(m.tourney_date) == max(_starts)]
+if _ev:
+    _n = collections.Counter(p for m in _ev for p in (m.w_id, m.l_id))
+    (_a, _), (_b, _) = _n.most_common(2)
+    if _a in S.book.names and _b in S.book.names:
+        from urllib.parse import quote
+        _q = f"a={_a}&b={_b}&surface=hard&best_of=3&at={quote(_ev[0].tname)}"
+        qs += [("/api/price", _q), ("/api/price", _q + "&curves=0")]
 golden = []
 for path, q in qs:
     try:

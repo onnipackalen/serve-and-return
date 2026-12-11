@@ -24,6 +24,9 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c =>
 const S = { meta: null, roster: [], a: null, b: null, focus: null, next: 'a',
             hi: 0, hints: {}, hintsLower: {} };
 const narrow = () => window.matchMedia('(max-width:760px)').matches;
+// the public copy answers /api from Python in the browser (static-api.js):
+// there is no command line behind it to tell anyone to run
+const STATIC = !!document.querySelector('script[src="static-api.js"]');
 // features.ENTRY, by index: how the archive says a player got into the draw
 const ENTRY_NAMES = ['main draw', 'qualifier', 'wild card', 'lucky loser', 'protected ranking', 'special exempt', 'other'];
 const entryName = v => (v === null || v === undefined) ? null : (ENTRY_NAMES[v] ?? String(v));
@@ -50,6 +53,8 @@ async function loadMeta() {
   let html = bits.join('  ·  ');
   if (m.stale_days > 21)
     html += `  ·  <span class="warn">data ends ${m.data_end}, ${m.stale_days}d behind</span>`;
+  if (m.ratings_age_days)
+    html += `  ·  <span class="warn">ratings ${m.ratings_age_days} days old</span>`;
   if (!m.calibration || Math.abs(m.calibration - 1) < 1e-9)
     html += '  ·  calibration off';
   $('#meta').innerHTML = html;
@@ -64,7 +69,12 @@ let rosterTimer = null;
 function rosterSoon() { clearTimeout(rosterTimer); rosterTimer = setTimeout(loadRoster, 140); }
 
 async function loadRoster() {
+  // null, not just cleared: pick() reads "a keystroke is still pending" off
+  // this, and a stale handle made every Enter reload the list, which reset
+  // the highlight -- so ↑/↓ then Enter never worked, and a second
+  // "Cerundolo ↵" landed on the brother already in A and did nothing
   clearTimeout(rosterTimer);
+  rosterTimer = null;
   const q = $('#q').value.trim();
   const r = await api('/api/players', {
     q,
@@ -74,7 +84,19 @@ async function loadRoster() {
     limit: 400,
   });
   S.roster = r.rows;
+  S.rosterQ = q;
+  // when the best match is already in a slot, highlight the next one that is
+  // as good a match and not in a slot -- typing a shared surname twice gives
+  // the second brother.  Only as good: a fuzzier hit is somebody else
+  // ("Sinner" must not move on to "Steiner"), and a duplicate archive id
+  // under the same name is the same player, so Enter then does nothing
+  const taken = row => row.id === S.a?.id || row.id === S.b?.id
+                    || row.name === S.a?.name || row.name === S.b?.name;
   S.hi = 0;
+  if (q && r.rows.length && taken(r.rows[0])) {
+    const j = r.rows.findIndex(row => row.why === r.rows[0].why && !taken(row));
+    if (j > 0) S.hi = j;
+  }
   const sort = $('#sort').value;
   const val = row => ({
     p_vs_avg: fmt.p(row.p_vs_avg),
@@ -87,11 +109,11 @@ async function loadRoster() {
   }[sort] ?? fmt.p(row.p_vs_avg));
 
   $('#roster-count').textContent = q
-    ? (r.n ? `${r.n} match${r.n === 1 ? '' : 'es'} — ↵ picks the first as ${S.next.toUpperCase()}, ↑↓ to choose another`
+    ? (r.n ? `${r.n} match${r.n === 1 ? '' : 'es'} — ↵ picks the highlighted one as ${S.next.toUpperCase()}, ↑↓ to choose another`
            : 'nothing matched — try fewer letters')
     : `${r.n} player${r.n === 1 ? '' : 's'}` + (r.n > r.rows.length ? `, showing ${r.rows.length}` : '');
   $('#roster-list').innerHTML = r.rows.map((row, i) => `
-    <li data-id="${esc(row.id)}" class="${row.id === S.a?.id ? 'sel-a' : ''}${row.id === S.b?.id ? 'sel-b' : ''}${q && i === 0 ? ' hi' : ''}">
+    <li data-id="${esc(row.id)}" class="${row.id === S.a?.id ? 'sel-a' : ''}${row.id === S.b?.id ? 'sel-b' : ''}${q && i === S.hi ? ' hi' : ''}">
       <span class="rk">${row.rank ?? '–'}</span>
       <span class="nm">${esc(row.name)}${row.why && row.why !== 'exact' ? ` <span class="why">${esc(row.why)}</span>` : ''}${row.thin ? ' <span class="why">thin data</span>' : ''}</span>
       <span class="val">${val(row)}</span>
@@ -125,14 +147,23 @@ function paintSlots() {
   $('#untuck').hidden = !(both && narrow());
 }
 
+/* A slot's entry code and both odds describe the match that was in it.
+   Kept for a new player, a stale "Q" moved the next price 3-4 points and the
+   market panel compared it with the previous match's odds (2026-12-10). */
+function resetSide(k) {
+  $('#entry-' + k).value = '';
+  $('#odds-a').value = $('#odds-b').value = '';
+}
+
 function choose(id) {
   const row = S.roster.find(r => r.id === id);
   if (!row) return;
   S.focus = row;
-  if (S.a?.id === id) { S.a = null; S.next = 'a'; }
-  else if (S.b?.id === id) { S.b = null; S.next = 'b'; }
+  if (S.a?.id === id) { S.a = null; S.next = 'a'; resetSide('a'); }
+  else if (S.b?.id === id) { S.b = null; S.next = 'b'; resetSide('b'); }
   else {
     const k = S.next;
+    if (S[k]?.id !== row.id) resetSide(k);
     S[k] = row;
     S.next = !S.a ? 'a' : !S.b ? 'b' : (k === 'a' ? 'b' : 'a');
   }
@@ -149,6 +180,7 @@ function conditions() {
     surface: $('#surface').value,
     best_of: $('#best-of').value,
     at: $('#at').value.trim(),
+    round: $('#round').value,
     curves: $('#curves').checked ? 1 : 0,
     entry_a: $('#entry-a').value,
     entry_b: $('#entry-b').value,
@@ -169,10 +201,14 @@ function pushState() {
 async function restore() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (!h.toString()) return false;
-  const map = { surface: '#surface', best_of: '#best-of', at: '#at', entry_a: '#entry-a',
-                entry_b: '#entry-b', odds_a: '#odds-a', odds_b: '#odds-b' };
-  for (const [k, sel] of Object.entries(map)) if (h.has(k)) $(sel).value = h.get(k);
-  if (h.get('curves') === '0') $('#curves').checked = false;
+  const map = { surface: '#surface', best_of: '#best-of', at: '#at', round: '#round',
+                entry_a: '#entry-a', entry_b: '#entry-b', odds_a: '#odds-a', odds_b: '#odds-b' };
+  // a link is the whole match: what it leaves out is the default, not what
+  // the previous match had -- a pasted link used to keep a stale Q, the old
+  // odds and the old tournament, and price the new pair with them
+  for (const [k, sel] of Object.entries(map)) $(sel).value = h.get(k) ?? (k === 'best_of' ? '3' : '');
+  $('#curves').checked = h.get('curves') !== '0';
+  S.a = S.b = null;
   for (const k of ['a', 'b']) {
     if (!h.get(k)) continue;
     try {
@@ -225,6 +261,7 @@ async function example() {
   const top = (await api('/api/players', { min_pts: 1500, limit: 2 })).rows;
   if (top.length < 2) return;
   for (const row of top) if (!S.roster.some(r => r.id === row.id)) S.roster.push(row);
+  resetSide('a'); resetSide('b');
   S.a = top[0]; S.b = top[1]; S.next = 'a';
   paintSlots(); refresh(); loadPlayer(S.a.id);
 }
@@ -266,6 +303,14 @@ function priceHTML(r) {
   if (r.stage_serve)
     row('three-stage serve', `${r.stage_serve[0].toFixed(4)} / ${r.stage_serve[1].toFixed(4)}`,
         'serve in, won on the first, won on the second — each adjusted for the opponent separately');
+  if (r.event_base)
+    row('in-event ratings', `as of ${r.event_base}`,
+        r.event_update ? 'before this event, plus its matches so far'
+                       : 'before this event — every match here is priced from there, as in the walk-forward');
+  if (r.event_why === 'group stage')
+    row('in-event update', 'off', 'group stage: a round-robin match is priced without its group\'s other results, as the walk-forward does (it cannot tell their order) — set round to knockout for a semi-final');
+  else if (r.event_why === 'no serve stats')
+    row('in-event update', 'off', 'the matches here carry no serve stats, so there is nothing to bank');
   (r.event_update || []).forEach(e =>
     row(`in-event · ${esc(e.name)}`, `${fmt.sg(e.d_serve)} / ${fmt.sg(e.d_ret)}`,
         `${e.matches} match${e.matches === 1 ? '' : 'es'} here, ${Math.round(e.pts)} service points — serve / return`));
@@ -331,6 +376,9 @@ function priceHTML(r) {
 
   const flags = [];
   if (r.stale) flags.push(`<div class="flag">The newest match in the data is ${r.stale.end} — ${r.stale.days} days of results are missing. Run <code>python3 update.py</code>.</div>`);
+  if (r.ratings_age) flags.push(STATIC
+    ? `<div class="flag">This copy's ratings were built on ${r.ratings_age.asof}, ${r.ratings_age.days} days ago: matches played since are not in this price.</div>`
+    : `<div class="flag">The ratings are as of ${r.ratings_age.asof}, ${r.ratings_age.days} days ago: matches played since are not in this price. The weekly refresh is overdue (<code>python3 update.py</code>, then <code>sh tools/refit_chain.sh</code>).</div>`);
   if (!r.calibration) flags.push(`<div class="flag">Calibration is off by measurement${
     r.calibration_measured ? ` (slope ${r.calibration_measured.toFixed(3)} was measured; applying it made test loss worse)` : ''}.</div>`);
   if (r.curves_on && !r.curve_adj && r.tournament)
@@ -702,8 +750,10 @@ async function loadAbout() {
     <table class="kv">
       <tr><td>model, held-out test</td><td class="num">${f5(h.test_log_loss)}</td>
           <td class="note">log loss on ${h.test_matches ? fmt.n(h.test_matches) + ' test matches' : 'the test half'}, the shipped path end to end (${h.fitted_on ? esc(h.fitted_on) : 'walk-forward'})</td></tr>
-      <tr><td>tuned Elo, same matches</td><td class="num">${f5(h.elo_log_loss)}</td>
-          <td class="note">${h.elo_log_loss && h.test_log_loss ? `the model beats it by ${(h.elo_log_loss - h.test_log_loss).toFixed(4)} nats` : 'match results only'}</td></tr>
+      <tr><td>Elo, same matches${h.elo_k ? ` (K ${h.elo_k})` : ''}</td><td class="num">${f5(h.elo_log_loss)}</td>
+          <td class="note">${h.elo_log_loss && h.test_log_loss ? `the model beats it by ${(h.elo_log_loss - h.test_log_loss).toFixed(4)} nats${h.elo_margin_t ? ` (paired t ${h.elo_margin_t.toFixed(1)})` : ''}` : ''}; Elo learns from the same results the ratings do (main tour, qualifying, Challengers) and its K is tuned on the training half — the fair baseline</td></tr>
+      ${h.elo_main_log_loss ? `<tr><td>Elo, main-tour results only${h.elo_k_main ? ` (K ${h.elo_k_main})` : ''}</td><td class="num">${f5(h.elo_main_log_loss)}</td>
+          <td class="note">the usual published baseline, which never sees a qualifying or Challenger match</td></tr>` : ''}
       ${market || `<tr><td>against the market</td><td class="num">—</td><td class="note">run <code>python3 tools/odds/m4.py 2025</code> to score against Pinnacle closing</td></tr>`}
     </table>
     <div class="flag">The gap to the market is <b>ordering, not calibration</b>: where the model agrees with the market it <i>is</i> the market, and the loss lives in confident disagreement. Read a big disagreement as a question, not an edge.</div>
@@ -768,7 +818,8 @@ function wire() {
   q.addEventListener('input', rosterSoon);
   const pick = async () => {
     const typed = q.value;                        // what this Enter is picking
-    if (rosterTimer) await loadRoster();          // a keystroke still pending
+    // a keystroke still pending, or a list built for other text
+    if (rosterTimer || S.rosterQ !== typed.trim()) await loadRoster();
     const lis = $$('#roster-list li[data-id]');
     const li = lis[S.hi] || lis[0];
     if (!li) return;
@@ -794,7 +845,7 @@ function wire() {
     }
   });
   ['#surface-filter', '#min-pts', '#sort'].forEach(s => $(s).addEventListener('change', loadRoster));
-  ['#surface', '#best-of', '#curves', '#entry-a', '#entry-b'].forEach(s => $(s).addEventListener('change', refresh));
+  ['#surface', '#best-of', '#round', '#curves', '#entry-a', '#entry-b'].forEach(s => $(s).addEventListener('change', refresh));
   ['#odds-a', '#odds-b'].forEach(s => {
     let t = null;
     $(s).addEventListener('input', () => { clearTimeout(t); t = setTimeout(refresh, 350); });
@@ -819,7 +870,7 @@ function wire() {
   };
   $$('.slot').forEach(el => el.onclick = () => {
     const k = el.dataset.slot;
-    if (S[k]) { S[k] = null; S.next = k; $(k === 'a' ? '#entry-a' : '#entry-b').value = ''; paintSlots(); refresh(); }
+    if (S[k]) { S[k] = null; S.next = k; resetSide(k); paintSlots(); refresh(); }
     else { S.next = k; paintSlots(); loadRoster(); }
     $('#q').focus();
   });

@@ -99,7 +99,7 @@ def run(mode, args):
     else:
         sys.exit(__doc__)
 
-    recs = B.records(2005, 2026)
+    recs = B.records(2005, None)
     print(f"  {len(recs):,} rated matches; {len(configs)} configs, one walk",
           flush=True)
     t0 = time.time()

@@ -20,7 +20,7 @@ from build import COLUMNS, CUT, level_of, main, minutes_of
 from recon import solve, best, games
 
 S = os.path.dirname(os.path.abspath(__file__))
-OUT = "data/manual_matches.csv"
+OUT = os.path.join(os.path.dirname(os.path.dirname(S)), "data", "manual_matches.csv")
 
 
 def bp(s):
@@ -93,7 +93,30 @@ def _key(r):
     return (r["tourney_date"], r["round"], r["winner_name"], r["loser_name"])
 
 
-def merge_previous(rows, path):
+def recanon(rows, names):
+    """Every row's two players through build.Names: the archive's spelling
+    and id.  Applied to the rows kept from the previous file too, so a
+    player's id never depends on which build first saw them."""
+    for r in rows:
+        for who in ("winner", "loser"):
+            n, i = names.canon(r[f"{who}_name"])
+            r[f"{who}_name"], r[f"{who}_id"] = n, i
+    return rows
+
+
+def id_gate(rows):
+    """No id carries two names, no name two ids.  Returns the problems."""
+    by_id, by_name = {}, {}
+    for r in rows:
+        for who in ("winner", "loser"):
+            i, n = r[f"{who}_id"], r[f"{who}_name"]
+            by_id.setdefault(i, set()).add(n)
+            by_name.setdefault(n, set()).add(i)
+    return ([f"id {i}: {sorted(v)}" for i, v in by_id.items() if len(v) > 1]
+            + [f"{n}: ids {sorted(v)}" for n, v in by_name.items() if len(v) > 1])
+
+
+def merge_previous(rows, path, names=None):
     """Union of this build and the file already on disk.
 
     A player page lists only that player's recent matches, so a rebuild
@@ -111,6 +134,8 @@ def merge_previous(rows, path):
     """
     has = lambda r: r["w_svpt"] != ""
     old = list(csv.DictReader(open(path, encoding="utf-8")))
+    if names is not None:
+        recanon(old, names)
 
     # this build can list one match twice under two names; keep the one
     # with stats, else the one under the name the rest of the event uses
@@ -160,6 +185,7 @@ def merge_previous(rows, path):
 
 def main_emit(keep=True):
     sides, ids, _stats = main()
+    names = _stats["names"]
     rows = []
     full = result_only = dr_bad = no_id = 0
 
@@ -203,11 +229,17 @@ def main_emit(keep=True):
 
     kept = restored = 0
     if keep and os.path.exists(OUT):
-        rows, kept, restored = merge_previous(rows, OUT)
+        rows, kept, restored = merge_previous(rows, OUT, names)
         full = sum(1 for r in rows if r["w_svpt"] != "")
         result_only = len(rows) - full
 
     rows.sort(key=lambda r: (r["tourney_date"], r["tourney_name"], r["round"]))
+    bad = id_gate(rows)
+    if bad:
+        # one person under two ids splits their rating; two under one id
+        # merges two careers into a phantom -- write nothing either way
+        sys.exit("player ids are inconsistent, nothing written:\n  "
+                 + "\n  ".join(bad[:20]))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=COLUMNS)

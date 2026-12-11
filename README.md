@@ -31,14 +31,20 @@ Jannik Sinner  vs  Carlos Alcaraz
 
 Walk-forward, refitting every 7 days on prior matches only and never training on
 the week it prices. With data through 2026-11-24 (the Davis Cup Finals) the walk
-prices 43,355 matches; the earlier half fits the handful of global constants and
-the later half, 22,383 matches, is the test:
+prices 43,362 matches; the earlier half fits the handful of global constants and
+the later half, 22,390 matches, is the test:
 
 | | log loss |
 |---|---|
 | coin flip | 0.69315 |
-| tuned Elo | 0.66323 |
-| **this model** | **0.60906** |
+| Elo on main-tour results (K 16, tuned on the earlier half) | 0.62767 |
+| Elo on the same results the ratings see, qualifying and Challengers included (K 20) | 0.61801 |
+| **this model** | **0.60905** |
+
+Elo is the fair baseline: it learns from who won, and given the same matches the
+model beats it by 0.0090 nats (paired t +6.9). Until 2026-12-10 this table read
+"tuned Elo 0.66323": the Elo loser update had a bug that made every K but the
+smallest run away, so the published margin was five to six times too large.
 
 Against the market, on matches joined to Pinnacle's closing line, it loses: on
 2,388 matches of the 2025 season it scores 0.62214 to the closing line's 0.60373,
@@ -52,8 +58,8 @@ log-odds closes about 2% of it, so no amount of recalibration helps. Where the
 model agrees with the market it *is* the market; essentially all of the loss is
 concentrated in confident disagreement.
 
-That is the honest headline. It beats a tuned Elo by a wide margin and it does
-not beat a bookmaker.
+That is the honest headline. It beats an Elo that learns from the same results,
+clearly but by less than a hundredth of a nat, and it does not beat a bookmaker.
 
 The repository is as much a record of **what did not work** as what did.
 Head-to-head, opponent style, height, ranking, clutch (break points saved),

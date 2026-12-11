@@ -128,11 +128,18 @@ def news_adjust(book, a_id, b_id, asof_day):
     return (out or None), (detail or None)
 
 
-def event_update(book, a_id, b_id, asof_day, tournament, weight=None,
-                 rnd=None):
+def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
+                  rnd=None):
     """How this event so far should move both players' ratings, before pricing.
 
-    Ratings are refit quarterly, so inside a tournament nobody's rating
+    Returns (shift, base, why).  `shift` is event_shift's dict or None;
+    `base` is the Book to PRICE FROM -- ratings that stop before the event
+    started; `why` says why nothing was banked when a run exists ("no serve
+    stats", "historical", "group stage"), else None.  `rnd` is the round
+    being priced: required historically, and live it decides only whether
+    this is a group match (features.group_match).
+
+    Ratings are refit weekly, so inside a tournament nobody's rating
     moves.  A player who has already won three matches here has shown
     something the price does not know -- measured at +0.0195, 3.7 SE, for
     underdogs with wins banked (tools/round_effect.py).
@@ -146,42 +153,69 @@ def event_update(book, a_id, b_id, asof_day, tournament, weight=None,
 
     Worth -0.00267 at a paired t of +6.82 with the weight swept
     (tools/inevent.py); the optimum is interior, w = 4 is worse than w = 2.
+
+    What the harness prices, and so what this must reproduce: ratings from a
+    block that ends before the event started, plus every earlier match here
+    banked -- except that a round-robin (group) match is priced without its
+    group's other matches, because a group has no usable order, and the
+    whole group is banked from the first knockout match on
+    (features.group_match).  Until 2026-12-10 the live path differed three
+    ways.  It decided "historical" by comparing the as-of day with the WALL
+    CLOCK, so from the second day after a weekly refit (and on the public
+    site always) it returned nothing.  When it did run it banked the event's
+    matches on top of weights.json, which -- built as of the refresh --
+    already holds them, so they counted twice.  And it priced a group match
+    with the group banked.  Now a Book knows whether it is live from how it
+    was built (Book.live), and a live price at a running event is priced
+    from Book.before(event start) -- for every pair, whether or not either
+    has played here yet -- which is the block the harness uses, one week
+    fresher at most.  `why` is "group stage" when the group rule held the
+    update back.
     """
     w = _FP.get("event_update_w", 0.0) if weight is None else weight
     if not w or not tournament:
-        return None
+        return None, book, None
     import features as F
-    key = F.norm_event(tournament)
-    here = [m for m in F.match_log()
-            if F.norm_event(m.tname) == key and m.has_stats
-            and 0 <= asof_day - F._day(m.tourney_date) <= 21
-            and (m.w_id in (a_id, b_id) or m.l_id in (a_id, b_id))]
+    rows = F.event_rows(tournament, asof_day)
+    run = [m for m in rows if m.w_id in (a_id, b_id) or m.l_id in (a_id, b_id)]
 
-    # LEAKAGE GUARD.  The archive dates a match by when its TOURNAMENT
-    # started, not when the match was played, so "matches at this event
-    # before today" cannot be expressed as a date filter -- every round of
-    # Wimbledon carries the same date.  Pricing a quarter-final as of a
-    # historical day would otherwise fold in the final.
-    #
-    # Live, there is nothing to guard: the log holds completed matches and
-    # the one being priced has not happened.  Historically there is, so a
-    # round must be supplied, and rounds at or after it are dropped.
-    today = (dt.date.today() - dt.date(2000, 1, 1)).days
-    if asof_day < today - 1:
+    if book.live:
+        # Live, the log holds completed matches and the one being priced
+        # has not happened: nothing to guard.  The event is running if it
+        # has logged anything; price everyone at it from before it began.
+        if not rows:
+            return None, book, None
+        base = book.before(min(F._day(m.tourney_date) for m in rows))
+        if F.group_match(rnd, rows):
+            return None, base, ("group stage" if run else None)
+    else:
+        # LEAKAGE GUARD.  The archive dates a match by when its TOURNAMENT
+        # started, not when the match was played, so "matches at this event
+        # before today" cannot be expressed as a date filter -- every round
+        # of Wimbledon carries the same date.  Pricing a quarter-final as of
+        # a historical day would otherwise fold in the final.  So a round
+        # must be supplied, and matches played at or after it are dropped
+        # (a group match drops its group: RR is the first round in order).
         if rnd is None:
-            return None                     # refuse rather than leak
-        cap = F.ROUND_ORDER.get(rnd, 9)
-        here = [m for m in here if F.ROUND_ORDER.get(m.rnd, 9) < cap]
+            return None, book, ("historical" if run else None)
+        cap = F.SEQ_ORDER.get(str(rnd).upper(), 9)
+        run = [m for m in run if F.SEQ_ORDER.get(m.rnd, 9) < cap]
+        base = None
+    if not run:
+        return None, base or book, None
+    here = [m for m in run if m.has_stats]
     if not here:
-        return None
+        return None, base or book, "no serve stats"
+    if base is None:
+        base = book.before(min(F._day(m.tourney_date) for m in here))
     acc = {}
     for m in here:
         for pid, opp, svpt, won, osv, own in (
                 (m.w_id, m.l_id, m.w_svpt, m.w_won, m.l_svpt, m.l_won),
                 (m.l_id, m.w_id, m.l_svpt, m.l_won, m.w_svpt, m.w_won)):
             if pid in (a_id, b_id):
-                event_bank(book, acc, pid, opp, svpt, won, osv, own)
-    return event_shift(book, acc, w)
+                event_bank(base, acc, pid, opp, svpt, won, osv, own)
+    return event_shift(base, acc, w), base, None
 
 
 def event_bank(book, acc, pid, opp, svpt, won, osv, own):
@@ -189,7 +223,7 @@ def event_bank(book, acc, pid, opp, svpt, won, osv, own):
 
     acc[pid] = [serve pts, serve residual, return pts, return residual,
     matches], residuals against the OPPONENT-ADJUSTED expectation from the
-    overall ratings.  The live path (event_update) banks the event's matches
+    overall ratings.  The live path (event_context) banks the event's matches
     from the log; backtest.walk_forward banks each match right after pricing
     it.  Same arithmetic, one function -- rule 19.
     """
@@ -231,7 +265,7 @@ def event_shift(book, acc, weight):
 
 
 def curve_adjustment(a_id, b_id, asof_day, tournament=None, entry=None,
-                     surface=None):
+                     surface=None, rnd=None):
     """(net shift for A, per-player detail).
 
     ANTISYMMETRIC by construction.  The curves were fitted per player, but a
@@ -254,8 +288,10 @@ def curve_adjustment(a_id, b_id, asof_day, tournament=None, entry=None,
         return 0.0, None
     import features as F
     ea, eb = entry if entry else (None, None)
-    wa = F.live_workload(a_id, asof_day, tournament, entry=ea, surface=surface)
-    wb = F.live_workload(b_id, asof_day, tournament, entry=eb, surface=surface)
+    wa = F.live_workload(a_id, asof_day, tournament, entry=ea, surface=surface,
+                         rnd=rnd)
+    wb = F.live_workload(b_id, asof_day, tournament, entry=eb, surface=surface,
+                         rnd=rnd)
     # the ranking gap needs both players; derived here exactly as build()
     # derives it (log10 own rank minus log10 opponent rank)
     la, lb = wa.get("log_rank"), wb.get("log_rank")
@@ -327,9 +363,13 @@ class Book:
         date being priced."""
         import weights as W
         today = (dt.date.today() - dt.date(2000, 1, 1)).days
-        day = today if asof_day is None else asof_day
-        return day, (W.CACHE if abs(day - today) <= 7 else
-                     os.path.join(CACHE_DIR, f"weights_{day}.json"))
+        if asof_day is None:
+            return today, W.CACHE
+        # An explicit day gets its own derivation, ALWAYS.  Until 2026-12-10
+        # any day within a week of today took weights.json, whatever ITS
+        # as-of day was -- so a Book meant to stop before an event could
+        # silently hold the event.
+        return asof_day, os.path.join(CACHE_DIR, f"weights_{asof_day}.json")
 
     def __init__(self, asof_day=None, rebuild=False, verbose=False,
                  weights=None):
@@ -361,6 +401,13 @@ class Book:
                 w = W.build(day, verbose=verbose, path=path)
         self.w = w
         self.asof = w["asof"]
+        # A price for NOW, from the shipped weights.json -- decided by how
+        # this Book was built, never by the clock: the public site runs
+        # days after its build, in the visitor's time zone.  Pickled with
+        # the app's State, so the site inherits it.  event_context reads it.
+        self.live = weights is None and (asof_day is None
+                                         or _at_data_end(asof_day))
+        self._before = {}            # event start day -> Book, see before()
         self.overall = w["overall"]
         # long-window overall rating, for carrying recent form onto the
         # surface rating; absent from a weights.json older than 2026-09-11
@@ -373,6 +420,25 @@ class Book:
         # An attribute rather than a constant so the harness can switch it
         # off and measure what it is worth.
         self.carry = _FP.get("surface_carry", True)
+
+    def before(self, day, verbose=False):
+        """A Book whose ratings stop before `day` -- self when they already
+        do, else one derived as of day - 1 (once: kept here, and on disk
+        under cache/).  A live price at a running event prices from this,
+        as the harness prices from a block that ends before the event."""
+        if self.asof < day:
+            return self
+        b = self._before.get(day)
+        if b is None:
+            import weights as W
+            # a derivation older than the shipped weights predates the last
+            # refresh or refit, and may hold older data or constants
+            path = self.cache_path(day - 1)[1]
+            stale = (os.path.exists(path) and os.path.exists(W.CACHE)
+                     and os.path.getmtime(path) < os.path.getmtime(W.CACHE))
+            b = self._before[day] = Book(asof_day=day - 1, rebuild=stale,
+                                         verbose=verbose)
+        return b
 
     def prominence(self, pid):
         """How likely this is the player someone meant, for tie-breaking.
@@ -750,6 +816,20 @@ def resolve_conditions(tournament, day, temp_c=None, elevation_m=None,
 _DATA_END = []          # cached; the CSV scan is cheap but not free
 
 
+def _at_data_end(day):
+    """Is an explicit as-of day on or after the newest match in the data?
+
+    Such a Book holds every completed match, as the live one does, so it
+    prices a running event the live way (Book.before plus banking).  Until
+    2026-12-10 `price A B <today> --at X` was treated as historical and lost
+    the in-event update that the undated price applied.
+    """
+    if not _DATA_END:
+        _DATA_END.append(data_asof())
+    end = _DATA_END[0]
+    return bool(end) and day >= to_day(end.replace("-", ""))
+
+
 def staleness(book):
     """How far the price runs past the last match in the data, or None.
 
@@ -767,7 +847,29 @@ def staleness(book):
     return (end, gap) if gap > 21 else None
 
 
-def band_workload(a_id, b_id, asof_day, tournament=None, detail=None):
+# The weekly refresh is a commitment (rule 30): the headline assumes the
+# shipped ratings are never more than a week old.  Three days of slack for
+# the feed's lag before a price says so.
+STALE_RATINGS_DAYS = 10
+
+
+def ratings_age(book):
+    """Days from a LIVE Book's as-of day to today when past
+    STALE_RATINGS_DAYS, else None (always None for a historical date).
+
+    staleness() compares the ratings with the data; nothing compared either
+    with today, so a refresh five weeks late -- or the public copy, frozen
+    at its build -- priced with no word of it (2026-12-10).  Returns None
+    while fresh, so an answer only changes when the warning is due.
+    """
+    if not getattr(book, "live", False):
+        return None
+    age = (dt.date.today() - asof_date(book)).days
+    return age if age > STALE_RATINGS_DAYS else None
+
+
+def band_workload(a_id, b_id, asof_day, tournament=None, detail=None,
+                  rnd=None):
     """The confidence band's two live inputs: (fewest recent matches, how
     many of the two players are back from a 60+ day layoff).
 
@@ -781,8 +883,8 @@ def band_workload(a_id, b_id, asof_day, tournament=None, detail=None):
         wa, wb = detail[0], detail[1]
     else:
         import features as F
-        wa = F.live_workload(a_id, asof_day, tournament)
-        wb = F.live_workload(b_id, asof_day, tournament)
+        wa = F.live_workload(a_id, asof_day, tournament, rnd=rnd)
+        wb = F.live_workload(b_id, asof_day, tournament, rnd=rnd)
     m28 = min(wa["matches_28d"], wb["matches_28d"])
     cb = (wa.get("comeback") or 0) + (wb.get("comeback") or 0)
     return m28, cb
@@ -790,18 +892,21 @@ def band_workload(a_id, b_id, asof_day, tournament=None, detail=None):
 
 def report(book, a, b, surface=None, best_of=3, form_scale=None,
            calibrate=True, recorded=None, out=sys.stdout, dens=0.0,
-           dens_why=None, tournament=None, use_curves=True, entry=None):
+           dens_why=None, tournament=None, use_curves=True, entry=None,
+           rnd=None):
     """Print one priced matchup.  `a`/`b` are candidate dicts from Book.
 
     Shared by the one-shot CLI and the prompt so the two can never drift.
     `entry` is (A's entry code, B's) -- Q, WC, LL, PR, SE or "main" -- the
     one curve input the live log cannot supply for a first-round match.
+    `rnd` is the round being priced (--round), when known.
     """
     p_ = lambda s="": print(s, file=out)
     cadj, detail = (curve_adjustment(a["id"], b["id"], book.asof, tournament,
-                                     entry=entry, surface=surface)
+                                     entry=entry, surface=surface, rnd=rnd)
                     if use_curves else (0.0, None))
-    ev = event_update(book, a["id"], b["id"], book.asof, tournament)
+    ev, base, ev_why = event_context(book, a["id"], b["id"], book.asof,
+                                     tournament, rnd=rnd)
     try:
         nws, ndet = news_adjust(book, a["id"], b["id"], book.asof)
     except Unavailable as e:
@@ -811,7 +916,7 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
         p_("  Clear it with  tennis.py news --clear "
            f"{str(e).split()[-1]!r}  if that is stale.")
         return None
-    r = price(book, a["id"], b["id"], surface, best_of, form_scale,
+    r = price(base, a["id"], b["id"], surface, best_of, form_scale,
               calibrate=calibrate, dens=dens, curve_adj=cadj, ev=ev, nws=nws)
     an, bn = a["name"], b["name"]
 
@@ -823,6 +928,11 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
     if st:
         p_(f"  ! newest match in the data is {st[0]} -- {st[1]} days of "
            f"results are missing")
+    age = ratings_age(book)
+    if age:
+        p_(f"  ! ratings are as of {asof_date(book)}, {age} days ago -- the "
+           f"weekly refresh is overdue (python3 update.py, then "
+           f"sh tools/refit_chain.sh)")
     for side, c in (("A", a), ("B", b)):
         if c.get("why") in ("close to full name", "close to surname",
                             "close to name"):
@@ -876,6 +986,10 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
                f"{'impact block' if d.get('how') == 'impact' else 'severity'})")
             if d.get("reasoning"):
                 p_(f"            {d['reasoning'][:110]}")
+    if base is not book:
+        p_(f"  in-event                  ratings as of {asof_date(base)}, "
+           f"before this event"
+           + (", plus its matches so far:" if r.get("event_update") else ""))
     if r.get("event_update"):
         for nm, pid in ((an, a["id"]), (bn, b["id"])):
             e = r["event_update"].get(pid)
@@ -883,13 +997,21 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
                 p_(f"  in-event  {nm[:20]:<20} {e['matches']} here, "
                    f"{e['pts']:.0f} svc pts  -> serve {e['d_serve']:+.4f}, "
                    f"return {e['d_ret']:+.4f}")
-    elif detail and tournament and _FP.get("event_update_w") and any(
-            w.get("event_matches") for w in detail[:2]):
+    elif ev_why == "no serve stats":
         # a run exists but none of it carries serve stats (the 2026 US Open
         # and Roland Garros publish results only), so there is nothing to
         # bank.  Say so rather than leave the line out.
         p_("  in-event                  matches here carry no serve stats "
            "-- the rating update has nothing to bank")
+    elif ev_why == "historical":
+        p_("  in-event                  not applied to a historical date "
+           "without --round: the archive dates every round alike, so it "
+           "cannot tell which came first")
+    elif ev_why == "group stage":
+        p_("  in-event                  group stage: a round-robin match is "
+           "priced without its group's other results, as the walk-forward "
+           "does (it cannot tell their order); --round SF for a knockout "
+           "match")
     if detail:
         wa, wb, adj_a, adj_b = detail
         for nm, w, ad in ((an, wa, adj_a), (bn, wb, adj_b)):
@@ -914,7 +1036,7 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
         import confidence as C
         min_pts = min(r["a"][2], r["b"][2])
         m28, cb = band_workload(a["id"], b["id"], book.asof, tournament,
-                                detail)
+                                detail, rnd=rnd)
         f = C.features(min_pts, m28, cb)
         bnd = C.band(f)
         p_(f"\n  confidence  {bnd}  (measured deficit vs closing line "
@@ -1367,11 +1489,115 @@ def main():
     report(book, pa, pb, surface, best_of, a.form_scale, dens=dens,
            dens_why=dens_why, tournament=a.at, use_curves=not a.no_curves,
            calibrate=not a.raw, recorded=recorded,
-           entry=(a.entry_a, a.entry_b))
+           entry=(a.entry_a, a.entry_b), rnd=a.round)
     return 0
 
 
+def _gate():
+    """python3 price.py --gate: the live in-event update, end to end.
+
+    Knockout: the newest event with serve stats that has a knockout round,
+    the two players with the most matches there, priced live two days after
+    it started.  The update must fire, must price from ratings that stop
+    before the event (no double count), and must give the identical answer
+    with the clock moved 3 and 40 days forward -- the 2026-12-10 bug was a
+    wall-clock test that switched it off from the second day after a
+    refit, and on the public site for good.
+
+    Group stage: the newest event with a round-robin stage, two of its group
+    players, priced as a group match.  The update must NOT fire -- the
+    walk-forward never banks a group into another group match, because a
+    group has no usable order (features.group_match) -- and the price must
+    still come from ratings that stop before the event.
+    """
+    import features as F
+    book = Book()
+    if not book.live:
+        print("  FAIL the shipped Book does not know it is live")
+        return 1
+    runs = defaultdict(list)
+    for m in F.match_log():
+        if m.has_stats:
+            runs[m.tid].append(m)
+
+    def newest(pred):
+        ts = [t for t in runs if pred(runs[t])]
+        return runs[max(ts, key=lambda t: (runs[t][0].tourney_date,
+                                           len(runs[t])))] if ts else None
+
+    def pair(ms):
+        n = defaultdict(int)
+        for m in ms:
+            n[m.w_id] += 1
+            n[m.l_id] += 1
+        return sorted(n, key=lambda p: (-n[p], p))[:2]
+
+    cases = []
+    ko = newest(lambda ms: any(m.rnd != "RR" for m in ms))
+    if ko:
+        cases.append(("knockout", ko, pair(ko), None))
+    gr = newest(lambda ms: any(m.rnd == "RR" for m in ms))
+    if gr:
+        rr = [m for m in gr if m.rnd == "RR"]
+        cases.append(("group", gr, pair(rr), "RR"))
+        if all(m.rnd == "RR" for m in gr):
+            # an event that has logged only group matches: no round needed
+            cases.append(("group, no round", gr, pair(rr), None))
+
+    def run(ms, a, b, rnd):
+        start = F._day(ms[0].tourney_date)
+        ev, base, why = event_context(book, a, b, start + 2, ms[0].tname,
+                                      rnd=rnd)
+        return (sorted((k, round(v["d_serve"], 12), round(v["d_ret"], 12))
+                       for k, v in (ev or {}).items()), base.asof, why)
+
+    real = dt.date
+    bad = 0
+    for kind, ms, (a, b), rnd in cases:
+        start = F._day(ms[0].tourney_date)
+        where = f"{ms[0].tname} {ms[0].tourney_date[:4]}"
+        who = f"{book.names.get(a, a)} v {book.names.get(b, b)}"
+        try:
+            ref = run(ms, a, b, rnd)
+            for shift in (3, 40):
+                class _Moved(real):
+                    @classmethod
+                    def today(cls, _s=shift):
+                        t = real.today() + dt.timedelta(days=_s)
+                        return cls(t.year, t.month, t.day)
+                dt.date = _Moved
+                if run(ms, a, b, rnd) != ref:
+                    print(f"  FAIL the in-event update changes with the "
+                          f"clock moved {shift} days ({where})")
+                    bad += 1
+        finally:
+            dt.date = real
+        if kind == "knockout" and not ref[0]:
+            print(f"  FAIL no in-event update for {who} at {where} "
+                  f"({ref[2] or 'nothing banked'})")
+            bad += 1
+        if kind != "knockout" and (ref[0] or ref[2] != "group stage"):
+            print(f"  FAIL {kind} match {who} at {where}: the group was "
+                  f"banked ({len(ref[0])} players shifted, why {ref[2]!r}); "
+                  f"the walk-forward never does")
+            bad += 1
+        if ref[1] >= start:
+            print(f"  FAIL {who} priced from ratings as of day {ref[1]}, "
+                  f"which hold {where} (started day {start}): its matches "
+                  f"would count twice")
+            bad += 1
+        print(f"  {kind:<16} {where}: {who}, {len(ref[0])} shifted, "
+              f"ratings as of day {ref[1]} (event day {start}), same "
+              f"answer with the clock +3 and +40 days")
+    if not cases:
+        print("  FAIL no event with serve stats in the log")
+        bad += 1
+    return 1 if bad else 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--gate"]:
+        sys.exit(_gate())
     try:
         sys.exit(main())
     except KeyboardInterrupt:

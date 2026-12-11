@@ -74,6 +74,8 @@ def main():
                 ("load.py", [], "data integrity + tour average"),
                 ("players.py", [], "name resolution + line parsing"),
                 ("features.py", [], "workload derivation"),
+                ("price.py", ["--gate"],
+                 "live in-event update: clock-free, no double count"),
                 ("backtest.py", ["--gate"],
                  "harness derivation == shipped weights.json")):
             print(f"\n{'='*60}\n{label}  ({script} {' '.join(args)})\n{'='*60}")

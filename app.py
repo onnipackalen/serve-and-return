@@ -137,6 +137,12 @@ class State:
             (surface, bo), _n = editions[last].most_common(1)[0]
             out[k.title()] = {"surface": (surface or "").lower(),
                               "best_of": bo, "last": last}
+        # the names venues.ALIAS resolves ("Turin" is the Tour Finals): the
+        # server already prices them as that event, so the page must set
+        # its surface and format too, or one match prices two ways
+        for alias, key in V.ALIAS.items():
+            if key.title() in out:
+                out.setdefault(alias.title(), out[key.title()])
         return out
 
     def _roster(self):
@@ -221,8 +227,9 @@ def api_meta(_q):
         "tour_avg": P.TOUR_AVG,
         "tour_form_sd": b.tour_form_sd,
         "data_end": end, "stale_days": gap,
+        "ratings_age_days": P.ratings_age(b),
         "surfaces": sorted(P.SURFACES),
-        "venues": sorted({k.title() for k in V.VENUES}),
+        "venues": sorted({k.title() for k in V.VENUES if k not in V.ALIAS}),
         "calibration": (None if P._FP.get("calibration_b") is None else
                         P._FP.get("calibration_b")),
         "calibration_measured": P._FP.get("calibration_b_measured"),
@@ -242,7 +249,8 @@ def _headline():
     fp = P._FP
     h = {k: fp.get(k) for k in ("test_log_loss", "elo_log_loss", "test_matches",
                                 "scorable_matches", "refit_days", "carry_cap",
-                                "fitted_on")}
+                                "fitted_on", "elo_k", "elo_main_log_loss",
+                                "elo_k_main", "elo_margin_t")}
     try:
         with open(os.path.join(HERE, "data", "market_check.json")) as fh:
             h["market"] = json.load(fh)
@@ -348,10 +356,10 @@ def _recent(pid, limit=12):
     """
     feats = STATE.feats
     seq = sorted((m for m in STATE.matches if pid in (m.w_id, m.l_id)),
-                 key=lambda m: (m.tourney_date, F.ROUND_ORDER.get(m.rnd, 9)))
+                 key=lambda m: (m.tourney_date, F.SEQ_ORDER.get(m.rnd, 9)))
     rows = []
     for m in seq[-limit:][::-1]:
-        f = feats.get((m.tid, m.rnd, pid), {})
+        f = F.row(feats, m, pid)
         won = m.w_id == pid
         opp = m.l_id if won else m.w_id
         ret, wo = F.injury_marks(m, pid)
@@ -401,16 +409,20 @@ def api_price(q):
     # the page asks; "" means unknown, never "main draw"
     entry = tuple((q.get(k, [""])[0].strip() or None)
                   for k in ("entry_a", "entry_b"))
+    # the stage of the event: "" works it out (features.group_match), "RR"
+    # a group match, "KO" a knockout one
+    rnd = q.get("round", [""])[0].strip().upper() or None
     cadj, detail = (P.curve_adjustment(a_id, b_id, book.asof, tournament,
-                                       entry=entry, surface=surface)
+                                       entry=entry, surface=surface, rnd=rnd)
                     if curves else (0.0, None))
-    ev = P.event_update(book, a_id, b_id, book.asof, tournament)
+    ev, base, ev_why = P.event_context(book, a_id, b_id, book.asof,
+                                       tournament, rnd=rnd)
     try:
         nws, ndet = P.news_adjust(book, a_id, b_id, book.asof)
     except P.Unavailable as e:
         raise ValueError(f"the news on file says {e} is not playing. "
                          f"Clear it on the Player tab if that is stale.")
-    r = P.price(book, a_id, b_id, surface, best_of, dens=dens, curve_adj=cadj,
+    r = P.price(base, a_id, b_id, surface, best_of, dens=dens, curve_adj=cadj,
                 ev=ev, nws=nws)
 
     # the canonical rendering, produced by the same function the CLI calls --
@@ -418,7 +430,7 @@ def api_price(q):
     buf = io.StringIO()
     P.report(book, a, b, surface, best_of, out=buf, dens=dens,
              dens_why=dens_why, tournament=tournament, use_curves=curves,
-             entry=entry)
+             entry=entry, rnd=rnd)
 
     def side(cand, tup, form):
         sv, rt, n, w, ns = tup
@@ -456,10 +468,14 @@ def api_price(q):
     if ev:
         out["event_update"] = [dict(v, id=k, name=book.names.get(k, k))
                                for k, v in ev.items()]
+    if base is not book:
+        out["event_base"] = str(P.asof_date(base))
+    if ev_why:
+        out["event_why"] = ev_why
     if r.get("stage_serve") and r["stage_serve"][0] is not None:
         out["stage_serve"] = list(r["stage_serve"])
     out["confidence"] = _confidence(r, detail, a_id, b_id, book.asof,
-                                    tournament)
+                                    tournament, rnd)
     # a bookmaker's odds, if typed: compared with the call, never used in it
     mk = P.market_view(r["p_a"], q.get("odds_a", [""])[0], q.get("odds_b", [""])[0])
     if mk:
@@ -467,17 +483,20 @@ def api_price(q):
     st = STATE.staleness
     if st:
         out["stale"] = {"end": st[0], "days": st[1]}
+    age = P.ratings_age(book)
+    if age:
+        out["ratings_age"] = {"asof": str(P.asof_date(book)), "days": age}
     return out
 
 
-def _confidence(r, detail, a_id, b_id, asof, tournament):
+def _confidence(r, detail, a_id, b_id, asof, tournament, rnd=None):
     """How much to trust this one price -- confidence.py, unchanged."""
     try:
         import confidence as C
     except Exception:                                          # noqa: BLE001
         return None
     min_pts = min(r["a"][2], r["b"][2])
-    m28, cb = P.band_workload(a_id, b_id, asof, tournament, detail)
+    m28, cb = P.band_workload(a_id, b_id, asof, tournament, detail, rnd=rnd)
     f = C.features(min_pts, m28, cb)
     bnd = C.band(f)
     # the band's own measurement is surprise (loss minus the entropy of the

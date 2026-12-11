@@ -33,7 +33,7 @@ def main():
     import backtest as B
     print(f"  MIN_PTS = {B.MIN_PTS}", flush=True)
     cmd = sys.argv[1] if len(sys.argv) > 1 else "compare"
-    recs = Q.records(2005, 2026)
+    recs = Q.records(2005, None)
     if cmd == "run":
         for a in sys.argv[2:]:
             k = None if a == "none" else float(a)

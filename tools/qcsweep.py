@@ -44,7 +44,7 @@ SCALES = (0.4, 0.5, 0.6, 0.75, 0.85, 1.0, 1.2)
 def run(recs, k):
     # False, not None: None now means "whatever fitted_params says ships",
     # and the baseline here must be NO supplement
-    sup = False if k is None else qc_records(2005, 2026, k=k)
+    sup = False if k is None else qc_records(2005, None, k=k)
     t0 = time.time()
     preds = dict(walk_forward(recs, player_mode=True, supplement=sup))
     tag = "no supplement" if k is None else f"k={k}"
@@ -92,7 +92,7 @@ def paired(recs, store, base_key):
 def main():
     os.makedirs(OUT, exist_ok=True)
     cmd = sys.argv[1] if len(sys.argv) > 1 else "compare"
-    recs = records(2005, 2026)
+    recs = records(2005, None)
     if cmd == "run":
         for a in sys.argv[2:]:
             k = None if a == "none" else float(a)

@@ -19,11 +19,16 @@ cd "$(dirname "$0")/.."
   echo "== pathsweep";      python3 tools/pathsweep.py all
   echo "== curves build";   python3 tools/curves.py build
   echo "== curves loo";     python3 tools/curves.py loo
-  echo "== curves antisym"; python3 tools/curves.py antisym --logit matches_28d event_gwp event_sets_lost home age form_spw resid_prior entry
-  echo "== curves fit";     python3 tools/curves.py fit matches_28d event_gwp event_sets_lost home age form_spw resid_prior entry
+  # the two event curves dropped on 2026-12-10, re-asked every chain
+  echo "== curves add";     python3 tools/curves.py add event_gwp event_sets_lost
+  echo "== curves antisym"; python3 tools/curves.py antisym --logit matches_28d home age form_spw resid_prior entry
+  echo "== curves fit";     python3 tools/curves.py fit matches_28d home age form_spw resid_prior entry
   echo "== curves write";   python3 tools/curves.py write
   echo "== confidence";     python3 confidence.py fit
-  echo "== disagree";       python3 tools/odds/disagree.py build && python3 tools/odds/disagree.py bands
+  # one command per line: under `set -e` a failure on the left of `&&` does
+  # not stop the script, so `build && bands` skipped bands and carried on
+  echo "== disagree";       python3 tools/odds/disagree.py build
+  python3 tools/odds/disagree.py bands
   echo "== m4 2025";        python3 tools/odds/m4.py 2025
   echo "== m4 2024";        python3 tools/odds/m4.py 2024
   echo "== gates";          python3 tennis.py gates

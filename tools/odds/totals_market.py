@@ -93,7 +93,7 @@ def main():
     lines = load_lines(path)
     print(f"{len(lines):,} totals lines loaded from {path}")
 
-    matches, _ = load(2015, 2026)
+    matches, _ = load(2015)
     by_pair = {}
     for m in matches:
         if not m.score or any(t in m.score.upper()

@@ -46,7 +46,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 from fastmatch import win_prob                                    # noqa: E402
-from features import ROUND_ORDER                                  # noqa: E402
+from features import SEQ_ORDER                                    # noqa: E402
 from fit import to_day                                            # noqa: E402
 from load import load                                             # noqa: E402
 from ratings import fit_iterative, TOUR_AVG                       # noqa: E402
@@ -87,11 +87,11 @@ def price(bk, a, b, bo, run, w):
     return 0.5 * (win_prob(pa, pb, bo) + 1 - win_prob(pb, pa, bo))
 
 
-def walk(weights, y0=2005, y1=2026, refit_days=91, train_years=5):
+def walk(weights, y0=2005, y1=None, refit_days=91, train_years=5):
     ms, _ = load(y0, y1)
     ms = [m for m in ms if m.has_stats]
     # ROUND order inside an event, not file order -- see the docstring
-    ms.sort(key=lambda m: (m.tourney_date, m.tid, ROUND_ORDER.get(m.rnd, 9)))
+    ms.sort(key=lambda m: (m.tourney_date, m.tid, SEQ_ORDER.get(m.rnd, 9)))
     days = [to_day(m.tourney_date) for m in ms]
     start = days[0] + 365 * 3
     bk, next_refit = None, start
