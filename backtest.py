@@ -330,6 +330,8 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
     configs, when given, is a list of config() dicts and each yield is
     (index, [tuple per config]) -- one refit, several pricing paths, all on
     identical matches.  That is how tools/pathsweep.py measures a knob.
+    Each path's in-event update banks against that path's own pre-event
+    price (_bank_key), as its live price would.
 
     half_life_fn, when given, is called as half_life_fn(asof) at each refit
     and must return pid -> half_life for that day.  Two levels because a
@@ -361,7 +363,16 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
     if start is None:
         start = recs[0][0] + 365 * 3                # burn-in
     book, next_refit = None, start
-    runs = {}                                       # tid -> event evidence
+    # The event's evidence, one bank per pricing path that updates in-event:
+    # the step corrects toward the pre-event price of the path it is added
+    # to, so the no-surface-split path banks against the overall ratings,
+    # the carry-over-off path against its own surface ratings, and so on.
+    # Until 2026-12-12 one bank served every config, so all but one were
+    # stepped toward an expectation their own price does not use (rule 25;
+    # price.event_bank has what it cost the pathsweep rows).  The shipped
+    # path's bank is what event_context banks live.
+    keys = list(dict.fromkeys(_bank_key(c) for c in cfgs if c["event_w"]))
+    runs = {}                                 # tid -> {bank key: evidence}
     # Round-robin matches waiting to be banked.  A group stage has no usable
     # order (one date, one round, match_num by player rather than by day),
     # so banking each right after pricing it let a group match be priced on
@@ -389,7 +400,9 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
         if book is None:
             continue
         a, b = r[W.R_W], r[W.R_L]
-        run = runs.setdefault(r[R_TID], {})
+        run = runs.get(r[R_TID])
+        if run is None:
+            run = runs[r[R_TID]] = {k: {} for k in keys}
         if r[R_RND] != "RR" and r[R_TID] in pending:
             for q in pending.pop(r[R_TID]):
                 _bank(book, run, q)
@@ -402,7 +415,8 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
             for c in cfgs:
                 ev = None
                 if c["event_w"]:
-                    acc = {p: run[p] for p in (a, b) if p in run}
+                    bank = run[_bank_key(c)]
+                    acc = {p: bank[p] for p in (a, b) if p in bank}
                     ev = P.event_shift(book, acc, c["event_w"])
                 sp = P.serve_probs(book, a, b, surf if c["surface"] else None,
                                    stages=c["stages"], ev=ev, carry=c["carry"])
@@ -421,13 +435,27 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
               f"(rule 2)", file=sys.stderr)
 
 
+def _bank_key(c):
+    """The pricing path a config's in-event evidence is banked against:
+    whether it prices on the surface split, and its stages / carry switches
+    (the arguments price.event_bank passes on to serve_probs)."""
+    return bool(c["surface"]), c["stages"], c["carry"]
+
+
 def _bank(book, run, r):
-    """Bank one finished match into its event's evidence, both sides."""
-    a, b = r[W.R_W], r[W.R_L]
-    P.event_bank(book, run, a, b, r[W.R_WSV], r[W.R_WWON],
-                 r[W.R_LSV], r[W.R_LWON])
-    P.event_bank(book, run, b, a, r[W.R_LSV], r[W.R_LWON],
-                 r[W.R_WSV], r[W.R_WWON])
+    """Bank one finished match into its event's evidence, both sides, once
+    per pricing path in `run` ({_bank_key: evidence}), each residual against
+    the match's own pre-event price on that path -- price.event_bank, on
+    the match's own surface unless the path has no surface split.  The
+    shipped path's bank is what the live path (price.event_context) banks
+    from the log (rule 19)."""
+    a, b, surf = r[W.R_W], r[W.R_L], r[W.R_SURF]
+    for (on, stages, carry), acc in run.items():
+        s = surf if on else None
+        P.event_bank(book, acc, a, b, r[W.R_WSV], r[W.R_WWON],
+                     r[W.R_LSV], r[W.R_LWON], s, stages, carry)
+        P.event_bank(book, acc, b, a, r[W.R_LSV], r[W.R_LWON],
+                     r[W.R_WSV], r[W.R_WWON], s, stages, carry)
 
 
 def score(pairs):

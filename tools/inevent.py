@@ -35,6 +35,15 @@ ROUND_ORDER.  It also prices the single-number model with no surface, form
 or stages.  The measurement that decides event_update_w is
 `python3 tools/pathsweep.py event_w 0 0.5 1 2 4`, which sweeps the weight
 inside the full shipped pricing path, paired.
+
+!! The step above is NOT what ships, and "the rating's own effective sample
+size" was never its denominator: the rating carries prior_weight pseudo-
+points as well, and with the weight on the numerator alone a thin player's
+step exceeded his own per-point residual (twice it at den 0).  Since
+2026-12-12 price.event_shift moves w * residual / (den + prior_weight +
+w * points here), and price.event_bank takes the residual against the
+banked match's own surface-aware pre-event price.  This file keeps the old
+form as the record of what it measured.
 """
 
 import math

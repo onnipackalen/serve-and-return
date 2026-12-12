@@ -14,8 +14,11 @@ this project has tested has looked positive alone and cancelled in company.
 
 So: ONE walk-forward, refits shared (that is the slow part), every config
 priced through price.serve_probs exactly as the CLI prices, all on
-identical matches (rule 1).  form_scale is fitted on the train half per
-config; the test half is scored paired against the first config.
+identical matches (rule 1).  A config's in-event update banks against its
+own path's pre-event price, not the shipped one's (backtest.walk_forward;
+until 2026-12-12 one bank served every row).  form_scale is fitted on the
+train half per config; the test half is scored paired against the first
+config.
 """
 
 import json

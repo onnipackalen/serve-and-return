@@ -674,6 +674,8 @@ def api_price(q, log=False):
     # and says whether a player with no logged match here has played one
     # already (features.round_says_played)
     rnd = _round(q)
+    # live_inputs banks the in-event evidence against this price's surface
+    # (event_context), so the JSON and the text (price.report) agree
     li = _live(book, a_id, b_id, tournament, rnd, entry, surface, curves)
     cadj, detail = li["cadj"], li["detail"]
     ev, base, ev_why = li["ev"], li["base"], li["ev_why"]

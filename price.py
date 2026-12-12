@@ -260,7 +260,7 @@ def round_cap(rnd):
 
 
 def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
-                  rnd=None):
+                  rnd=None, surface=True):
     """How this event so far should move both players' ratings, before pricing.
 
     Returns (shift, base, why).  `shift` is event_shift's dict or None;
@@ -273,20 +273,41 @@ def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
     before it, live or dated.  A dated price needs one to bank anything;
     KO, or no round, is enough only live.
 
+    `surface` is the surface the price the shift lands on is computed on.
+    A surface name, or True (the default), banks each match against its own
+    surface's pre-event price, as the walk-forward's shipped path does;
+    None -- an all-surfaces price, a --at with no --surface -- banks
+    against the overall ratings, as the walk's no-surface-split path does.
+    Either way the step corrects toward the price it is added to
+    (event_bank).
+
     Ratings are refit weekly, so inside a tournament nobody's rating
     moves.  A player who has already won three matches here has shown
     something the price does not know -- measured at +0.0195, 3.7 SE, for
     underdogs with wins banked (tools/round_effect.py).
 
-    The update is a shrinkage step on the OPPONENT-ADJUSTED residual: a
+    The update is a posterior step on the OPPONENT-ADJUSTED residual: a
     player who won 65% of serve points against a weak returner has not shown
     what a player who did it against a good one has, and comparing raw rates
-    to a tour average would mostly measure the draw.  The denominator is the
-    rating's own effective sample size, so a long record barely moves and a
-    thin one moves a lot, with no separate tuning.
+    to a tour average would mostly measure the draw.  The residual is taken
+    against the pre-event price of each banked match itself, surface and
+    all (event_bank), and the step is weighed against the rating's whole
+    effective sample, its service points plus the prior's pseudo-points
+    (event_shift): a long record barely moves, and a thin one moves toward
+    what it showed here but never past it.
 
-    Worth -0.00267 at a paired t of +6.82 with the weight swept
-    (tools/inevent.py); the optimum is interior, w = 4 is worse than w = 2.
+    The weight is swept by `python3 tools/pathsweep.py event_w`.  As of
+    2026-12-12 w = 2 is worth -0.00130 against no update at a paired t of
+    +5.04 on the 22,390 test matches, and -0.00124 at t +4.83 with every
+    player scored (TENNIS_MIN_PTS=0), where the step this replaced was no
+    better than no update at all (+0.00042, t -0.68).  The train half peaks
+    between w = 1.5 and 2.5; the test half keeps gaining to w = 3 and 4
+    (-0.00161, -0.00165) at the default MIN_PTS but not with every player
+    scored.  w = 2.5 and 3 win the test half (t 3.2 and 2.7 against w = 2)
+    but only tie the train half (t 0.7, 0.1) and lose it with every player
+    scored, so 2 stays (rule 32).  (tools/inevent.py's -0.00267 at t +6.82
+    was the single-number model with the event banked in file order --
+    superseded.)
 
     What the harness prices, and so what this must reproduce: ratings from a
     block that ends before the event started, plus every earlier match here
@@ -363,51 +384,106 @@ def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
                 (m.w_id, m.l_id, m.w_svpt, m.w_won, m.l_svpt, m.l_won),
                 (m.l_id, m.w_id, m.l_svpt, m.l_won, m.w_svpt, m.w_won)):
             if pid in (a_id, b_id):
-                event_bank(base, acc, pid, opp, svpt, won, osv, own)
+                event_bank(base, acc, pid, opp, svpt, won, osv, own,
+                           m.surface if surface else None)
     return event_shift(base, acc, w), base, None
 
 
-def event_bank(book, acc, pid, opp, svpt, won, osv, own):
+def event_bank(book, acc, pid, opp, svpt, won, osv, own, surface=None,
+               stages=None, carry=None):
     """Fold one completed match into `acc`, the running evidence at an event.
 
     acc[pid] = [serve pts, serve residual, return pts, return residual,
-    matches], residuals against the OPPONENT-ADJUSTED expectation from the
-    overall ratings.  The live path (event_context) banks the event's matches
-    from the log; backtest.walk_forward banks each match right after pricing
-    it.  Same arithmetic, one function -- rule 19.
+    matches], residuals against what the pre-event price of THIS match
+    expected on the pricing path the shift will be added to:
+    serve_probs(book, pid, opp, surface, stages=stages, carry=carry).
+    `surface` is the banked match's own -- the surface ratings and
+    tour_avg(surface) when both players have a surface split, the overall
+    ratings and TOUR_AVG when not -- or None for a path with no surface
+    split (an all-surfaces price); `stages` / `carry` are the path's
+    switches, serve_probs's defaults (what ships) when None.  That is the
+    expectation the price the shift lands on starts from, so the step
+    corrects toward the price it is added to.
+
+    Until 2026-12-12 it was always the overall ratings and TOUR_AVG, on
+    every path, so on the shipped one at a clay or grass event the
+    surface's base rate, and each player's surface specialty, were in the
+    price already and counted again through the residual: the in-event
+    prices on clay moved both serve probabilities down by 0.0017 on
+    average, on grass up by 0.0027 (now -0.0003 and +0.0001).  Worth
+    -0.00010 nats at a paired t of 2.3 on the scored matches, the same on
+    both halves, and -0.00016 at t 3.0 with every player scored.  With
+    event_shift's fix of the same day, -0.00011 before the curves and
+    -0.00006 (t 0.8) once they are refitted on top (rule 33; the residual
+    cache, 2015 on).
+
+    It still leaves out the air-density shift, which match_prob applies
+    after serve_probs.  Taking that in too moved the scored log loss by
+    nothing at five decimals (2026-12-12): it is a symmetric shift, so if it
+    matters anywhere it is the totals, which nobody has measured.
+
+    The live path (event_context) banks the event's matches from the log;
+    backtest.walk_forward banks each match right after pricing it, into one
+    bank per pricing path among its configs.  Same arithmetic, one function
+    -- rule 19.  Until 2026-12-12 the walk kept a single bank for every
+    config, so all but one were stepped toward an expectation their own
+    price does not use (rule 25).  With that bank the shipped path's (as it
+    was for part of that day), tools/pathsweep.py all read switching the
+    surface split off, the carry-over off and the three-stage serve on as
+    0.00043, 0.00107 and 0.00037 nats costlier than they are, paired on
+    identical matches at t 7.1, 11.2 and 6.2 on the test half (6.8, 10.7
+    and 6.4 on the train half).
     """
     if svpt <= 0 or osv <= 0:
         return
-    o = book.overall
-
-    def exp_rate(p, q):
-        return min(max(TOUR_AVG + (o["serve"].get(p, TOUR_AVG) - TOUR_AVG)
-                       - (o["ret"].get(q, 1 - TOUR_AVG) - (1 - TOUR_AVG)),
-                       .05), .95)
-
+    sp = serve_probs(book, pid, opp, surface, stages=stages, carry=carry)
     e = acc.setdefault(pid, [0.0, 0.0, 0.0, 0.0, 0])
     e[0] += svpt
-    e[1] += won - exp_rate(pid, opp) * svpt
+    e[1] += won - sp["pa"] * svpt
     e[2] += osv
-    e[3] += (osv - own) - (1 - exp_rate(opp, pid)) * osv
+    e[3] += (osv - own) - (1 - sp["pb"]) * osv
     e[4] += 1
 
 
 def event_shift(book, acc, weight):
     """acc (see event_bank) -> {pid: {d_serve, d_ret, pts, matches}}, or None.
 
-    A shrinkage step: the denominator is the rating's own effective sample
-    size, so a long record barely moves and a thin one moves a lot, with no
-    separate tuning.  `weight` is the one free parameter (event_update_w).
+    A posterior step.  A rating is a weighted mean of `den` service points
+    and `prior_weight` pseudo-points of prior (ratings.fit_iterative), so
+    its effective sample is den + prior_weight; the event's points count
+    `weight` times each, being the newest.  The serve rating moves by
+
+        weight * residual / (den + prior_weight + weight * points here)
+
+    and the return rating likewise: a long record barely moves, and a thin
+    one moves toward its own per-point residual at the event but never past
+    it.  `weight` is the one free parameter (event_update_w).
+
+    Until 2026-12-12 the step was weight * residual / (den + points): the
+    prior's pseudo-points left out and the weight in the numerator only, so
+    whenever den < points it was not shrinkage but amplification, twice the
+    observed residual for an unrated player.  Karim Bennani at Marrakech
+    2026 had 9 rated points; one 102-point win moved his serve +0.197 and
+    priced Hanfmann at 0.064 against him, 0.936 with no update on the same
+    pre-event ratings.  Hanfmann won.  Now the step is +0.060 and the price
+    0.715.  (The --date Book's 0.799 is no "no update" price: built as of
+    the 30th, it already holds the whole event, this match included.)  The
+    headline never saw it -- MIN_PTS 1500 excludes every such match, and
+    there the change measures -0.00001 -- but over every match with stats
+    (TENNIS_MIN_PTS=0) the old step cost 0.0059 nats a match (t 6.2), 168
+    prices in 19 years stepping past the player's own residual, one of them
+    P(Alcaraz) 1e-5 against Oliver Tarvet at Wimbledon 2025.
     """
     if not weight or not acc:
         return None
     den_all = book.overall["den"]
+    import weights as W
+    pw = book.w.get("prior_weight", W.PRIOR_WEIGHT)
     out = {}
     for pid, (spts, sres, rpts, rres, n) in acc.items():
-        den = den_all.get(pid, 0.0)
-        ds = weight * sres / (den + spts) if spts else 0.0
-        dr = weight * rres / (den + rpts) if rpts else 0.0
+        eff = den_all.get(pid, 0.0) + pw          # the rating's own sample
+        ds = weight * sres / (eff + weight * spts) if spts else 0.0
+        dr = weight * rres / (eff + weight * rpts) if rpts else 0.0
         if spts or rpts:
             out[pid] = {"d_serve": ds, "d_ret": dr, "pts": spts, "matches": n}
     return out or None
@@ -916,7 +992,9 @@ def serve_probs(book, a_id, b_id, surface=None, stages=None, ev=None,
                         form shift carried onto it (Book.rating); both
                         players on it or neither, never one of each
       2. news           a shift to both ratings (news.py, a prior)
-      3. the event      the run so far, as a shrinkage step (event_shift)
+      3. the event      the run so far, as a posterior step on residuals
+                        against this function's own pre-event answer
+                        (event_bank / event_shift)
       4. three stages   the level comes from the recombined stage fits;
                         everything above is kept as a delta on top of it.
                         OFF since 2026-09-11: worth -0.00195 alone, it
@@ -1664,7 +1742,10 @@ def round_moved(book, a_id, b_id, tournament, rnd, ev, cadj, entry=None,
     """
     if not rnd or not tournament:
         return False
-    if event_context(book, a_id, b_id, book.asof, tournament)[0] != ev:
+    # banked on the same path as `ev` (live_inputs passes the price's
+    # surface), so only the round can make the two differ
+    if event_context(book, a_id, b_id, book.asof, tournament,
+                     surface=surface)[0] != ev:
         return True
     if not use_curves:
         return False
@@ -1694,12 +1775,16 @@ def live_inputs(book, a_id, b_id, tournament=None, rnd=None, entry=None,
 
     `rnd` goes through normalise_round (a ValueError for a spelling it does
     not know), and the curve inputs are read as Book.live says --
-    workload_inputs: a dated price reads the log as it stood.
+    workload_inputs: a dated price reads the log as it stood.  `surface` is
+    the price's own: the in-event evidence is banked against it
+    (event_context), an all-surfaces price (None) on the overall ratings,
+    as the walk's no-surface path does, so the step corrects toward the
+    price it is added to.
     """
     rnd = normalise_round(rnd)
     nws, ndet = news_adjust(book, a_id, b_id, book.asof)
     ev, base, ev_why = event_context(book, a_id, b_id, book.asof, tournament,
-                                     rnd=rnd)
+                                     rnd=rnd, surface=surface)
     cadj, detail = (curve_adjustment(a_id, b_id, book.asof, tournament,
                                      entry=entry, surface=surface, rnd=rnd,
                                      live=book.live)
