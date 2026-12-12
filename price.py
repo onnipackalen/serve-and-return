@@ -77,12 +77,22 @@ def _bucket(name, v):
 
 
 def player_curve_adj(work):
-    """Sum of the fitted residual curves for one player's workload."""
+    """Sum of the fitted residual curves for one player's workload.
+
+    A curve of a MATCH-level covariate -- one number per match that each
+    side sees with its own sign, as rank_gap is -- is odd, so adj_a - adj_b
+    would apply it twice.  tools/curves.py lists such curves under
+    "match_level" when it writes one, and applies them at half weight, once
+    per match (curves.pair_adj); so does this.  None ships today, and
+    `curves.py selftest` (a gate) checks the two agree.
+    """
+    half = _FC.get("match_level", ())
     tot = 0.0
     for name, curve in _FC.get("curves", {}).items():
         b = _bucket(name, work.get(name))
         if b is not None and str(b) in curve:
-            tot += curve[str(b)]
+            v = curve[str(b)]
+            tot += 0.5 * v if name in half else v
     return tot
 
 

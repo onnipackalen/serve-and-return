@@ -46,13 +46,21 @@ def build(years=None):
     lo, hi = min(years), max(years)
     matches, _ = load(lo - 11, hi)
     feats = F.build([m for m in matches if m.tourney_date >= f"{lo-11}0101"])
+    # Priced by the model that ships: every refit sees the history
+    # weights.build loads (backtest.history_from).  Until 2026-12-12 the
+    # records began at lo - 11, a year short of the 12-year long window, so
+    # the first season's refits had a short one and the prices beside the
+    # closing line were not the shipped model's.  Pricing starts a season
+    # early: the first events of a season start in late December (2024-12-30
+    # for 2025), and nothing before that is needed.
     print("pricing walk-forward (slow) ...", flush=True)
-    recs = B.records(lo - 11, hi)
+    recs = B.records(B.history_from(lo - 1), hi)
     scale = B._FP.get("form_scale", 0.85)
     dens_w = B._FP.get("dens_w", 0.0)
     model_p, den_at = {}, {}
     blk = {}
-    for idx, tup in B.walk_forward(recs, player_mode=True, book_out=blk):
+    for idx, tup in B.walk_forward(recs, player_mode=True, book_out=blk,
+                                   start=to_day(f"{lo - 1}0101")):
         # the round is part of the match: a group match and a final between
         # the same two players share (day, winner, loser), and the final's
         # price (with the group banked) overwrote the group match's

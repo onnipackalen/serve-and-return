@@ -81,6 +81,17 @@ CARRY = _FP.get("surface_carry", True)
 R_DENS, R_TID, R_RND = 15, 16, 17
 
 
+def history_from(y0):
+    """The first season to load for a walk that prices from season y0 on:
+    the depth weights.build loads for a model fitted in y0.  A refit cuts
+    its windows from the records it is handed, so a walk handed fewer years
+    refits on short windows and prices with a model that does not ship --
+    the residual cache's 2015-16 rows had no grass ratings at all until
+    2026-12-12.  Load from here and pass walk_forward start = 1 January of
+    y0."""
+    return max(1990, y0 - max(TRAIN_YEARS, LONG_YEARS) - 1)
+
+
 def records(y0, y1):
     """The shared record tuple plus density, event id and round, ordered
     by day, then event, then ROUND.
@@ -240,7 +251,7 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
                  refit_days=REFIT_DAYS, train_years=TRAIN_YEARS,
                  player_mode=True, half_life_fn=None, supplement=None,
                  stages=None, event_w=None, carry=None, configs=None,
-                 book_out=None):
+                 book_out=None, start=None):
     """Yields (index, (pa, pb, best_of, form_sd_a, form_sd_b, dens)).
 
     pa/pb are the serve probabilities from price.serve_probs -- surface,
@@ -271,12 +282,19 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
     them would change the match set and break every paired comparison
     (rule 1).  None means whatever fitted_params says ships; False means
     none.
+
+    start, when given, is the first day priced; by default three years
+    after the first record.  A refit cuts its windows from the records it
+    is handed, so a caller that wants every refit to see the long window
+    weights.build gives the shipped model (tools/curves.py build) passes
+    records from far enough back and starts pricing later.
     """
     supp = _supplement(recs, supplement)
     cfgs = configs or [config(player_mode, stages, event_w, carry)]
     hlf = half_life_fn if half_life_fn is not None else _age_fn(half_life)
 
-    start = recs[0][0] + 365 * 3                    # burn-in
+    if start is None:
+        start = recs[0][0] + 365 * 3                # burn-in
     book, next_refit = None, start
     runs = {}                                       # tid -> event evidence
     # Round-robin matches waiting to be banked.  A group stage has no usable

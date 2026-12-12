@@ -6,12 +6,13 @@ on the residual cache, paired.
 
 No walk.  Each (K, MIN) re-annotates the cached rows in memory
 (tools/curves.py annotate_traits reads the two module constants at call
-time), refits the eight curves on each fold's TRAIN half and scores the
-shipped antisymmetric log-odds application at k = 1 on the fold's test
-half -- exactly what `curves.py antisym --logit` does -- but keeps every
-match's loss, so each value is compared with the shipped (40, 15) by a
-paired per-match t on identical matches (rule 1).  Under a second a
-value: the whole grid takes about twenty seconds.
+time), refits the shipped curves (curves.ADOPTED) on each fold's TRAIN
+half and scores the shipped antisymmetric log-odds application at k = 1 on
+the fold's test half -- exactly what `curves.py antisym --logit` does, a
+match-level curve applied once per match included (curves.pair_adj) -- but
+keeps every match's loss, so each value is compared with the shipped
+(40, 15) by a paired per-match t on identical matches (rule 1).  Under a
+second a value: the whole grid takes about twenty seconds.
 """
 
 import itertools
@@ -33,11 +34,18 @@ GRID_MIN = (5, 10, 15, 25, 40)
 
 def per_match(rows, names, k=1.0, folds=4):
     """(key -> loss) for every test match, curves fitted per fold on the
-    train half, the antisymmetric log-odds application at magnitude k."""
+    train half, the antisymmetric log-odds application at magnitude k.
+
+    The key is the match's place in match_pairs, which is the same for
+    every (K, MIN): re-annotating changes the traits, not the rows.  Until
+    2026-12-12 it was (day, winner, loser), which a group match and the
+    final of one event share, so five matches dropped out and the shipped
+    row scored 22,989 matches where antisym scores 22,994."""
     pairs = C.match_pairs(rows)
     n = len(pairs)
     edges = [int(n * i / (folds + 1)) for i in range(folds + 2)]
     scale = 2.0 * k                      # antisym's grid: x2 is k = 1
+    half = C.match_level(pairs, names)   # applied once per match, as antisym
     out = {}
     for i in range(1, folds + 1):
         train, test = pairs[:edges[i]], pairs[edges[i]:edges[i + 1]]
@@ -45,14 +53,11 @@ def per_match(rows, names, k=1.0, folds=4):
             continue
         curves = {nm: C.fit_curve([r for pr in train for r in pr], nm)[0]
                   for nm in names}
-        for w, l in test:
-            adj = 0.0
-            for nm in names:
-                bw = C.bucket_of(nm, C.value_of(nm, w))
-                bl = C.bucket_of(nm, C.value_of(nm, l))
-                adj += curves[nm].get(bw, 0.0) - curves[nm].get(bl, 0.0)
+        for j in range(edges[i], edges[i + 1]):
+            w, l = pairs[j]
+            adj = C.pair_adj(w, l, curves, names, half)
             q = C.apply_logit(w["p"], scale * adj / 2.0)
-            out[(w["day"], w["pid"], l["pid"])] = -math.log(max(q, 1e-12))
+            out[j] = -math.log(max(q, 1e-12))
     return out
 
 
@@ -67,7 +72,7 @@ def main():
         grid = [(float(k), int(m)) for k, m in itertools.product(GRID_K, GRID_MIN)]
     grid = list(dict.fromkeys([shipped] + grid))       # shipped first, once
     print(f"resid_prior shrinkage sweep on {len(rows):,} cached player-rows, "
-          f"eight curves at k = 1, 4 folds; shipped K={shipped[0]:g} MIN={shipped[1]}\n")
+          f"{len(names)} curves at k = 1, 4 folds; shipped K={shipped[0]:g} MIN={shipped[1]}\n")
     res, reads = {}, {}
     for K, M in grid:
         C.TRAIT_K, C.TRAIT_MIN = float(K), int(M)

@@ -3,8 +3,11 @@
     python3 tools/curves.py build          compute + cache walk-forward residuals
     python3 tools/curves.py fit            fit every covariate's curve
     python3 tools/curves.py fit event_matches
-    python3 tools/curves.py antisym --logit  score them as price.py applies them
+    python3 tools/curves.py antisym --logit  score the shipped set (ADOPTED) as price.py applies it
+    python3 tools/curves.py add <names>      each candidate alone onto the shipped set
+    python3 tools/curves.py loo              the cost of dropping each shipped curve
     python3 tools/curves.py write            write fitted_curves.json
+    python3 tools/curves.py selftest         synthetic check of the paired application
 
 Why curves.  Every adjustment in this project so far is a single number
 multiplied by a feature -- style_w, h2h_w, dens_w.  That shape can only ever
@@ -257,14 +260,26 @@ def build_cache(y0=2015, y1=None):
 
     # The residuals these curves correct must come from THE MODEL THAT
     # SHIPS, or every curve corrects errors the shipped estimator does not
-    # make.  walk_forward with no arguments is exactly that: every refit
-    # through weights.derive, every price through price.serve_probs, with
-    # the supplement, the three-stage serve, the in-event update and the
-    # surface carry-over as fitted_params says they ship.  Until 2026-09-11
-    # it was the rating layer only, and the curves were fitted against a
-    # model worse than the one that applied them.
+    # make.  walk_forward with the shipped defaults is exactly that: every
+    # refit through weights.derive, every price through price.serve_probs,
+    # with the supplement, the three-stage serve, the in-event update and
+    # the surface carry-over as fitted_params says they ship.  Until
+    # 2026-09-11 it was the rating layer only, and the curves were fitted
+    # against a model worse than the one that applied them.
+    #
+    # And with the history the shipped model has.  weights.build loads
+    # max(TRAIN_YEARS, LONG_YEARS) + 1 years before its as-of day
+    # (backtest.history_from), and a refit cuts its windows from whatever
+    # records it is handed.  Until 2026-12-12 these records began at
+    # y0 - 3, so every refit before 2024 had a short 12-year window and the
+    # 2015-16 refits a short 5-year one too: as of 2015-07-01 no player had
+    # a grass rating at all (456 with the full history) and hard and clay
+    # about half the usual number.
+    # Now the records reach back as far as weights.build's, Elo burns in
+    # over the same span, and pricing starts on 1 January of y0, so the
+    # rows are the same matches as before.
     print("pricing walk-forward (slow, cached afterwards) ...", flush=True)
-    recs = B.records(y0 - 3, y1)
+    recs = B.records(B.history_from(y0), y1)
     scale = B._FP.get("form_scale", 0.85)
     dens_w = B._FP.get("dens_w", 0.0)
     # Elo on the same records, walk-forward by construction, so its opinion
@@ -273,7 +288,8 @@ def build_cache(y0=2015, y1=None):
                          supp=B._supplement(recs, None))
     rows = []
     blk = {}                       # the block each match was priced from
-    for idx, tup in B.walk_forward(recs, book_out=blk):
+    for idx, tup in B.walk_forward(recs, book_out=blk,
+                                   start=to_day(f"{y0}0101")):
         day, w_id, l_id = recs[idx][0], recs[idx][1], recs[idx][2]
         cand = meta.get((day, recs[idx][B.R_TID], recs[idx][B.R_RND],
                          w_id, l_id))
@@ -311,7 +327,9 @@ def build_cache(y0=2015, y1=None):
           f"surface carry-over {'on' if B.CARRY else 'off'},")
     print(f"  qual/Challenger supplement "
           f"{'on' if B._FP.get('qc_supplement', True) else 'off'}, "
-          f"form_scale {scale:g}, dens_w {dens_w:g}.")
+          f"form_scale {scale:g}, dens_w {dens_w:g}; every refit and the Elo")
+    print(f"  see records from {B.history_from(y0)}, "
+          f"as weights.build would, and pricing starts in {y0}.")
     print("  NOT modelled: player news (no historical archive exists) and")
     print("  the curves themselves, which are what this cache fits.")
     return rows
@@ -337,11 +355,14 @@ def _logit(p):
 DERIVED = {
     # the control: the price ALONE, with no run attached.  If run_vs_price is
     # really re-learning the global calibration slope, this absorbs it.
+    # Match-level (the loser's value is minus the winner's), so the paired
+    # sites apply it once per match (match_level); run_vs_price is not.
     "price_only": lambda r: 0.5 - r["p"],
     "run_vs_price": lambda r: (
         None if r["f"].get("event_matches") is None
         else r["f"]["event_matches"] * (0.5 - r["p"])),
-    # Elo minus the point model, in log-odds; antisymmetric row to row
+    # Elo minus the point model, in log-odds; antisymmetric row to row, so
+    # match-level too
     "elo_vs_model": lambda r: (
         None if r.get("elo_p") is None else _logit(r["elo_p"]) - _logit(r["p"])),
 }
@@ -515,8 +536,61 @@ def match_pairs(rows):
     return out
 
 
+def match_level(pairs, names, tol=1e-9, share=0.99):
+    """The names that are ONE number per match, seen from either side: the
+    loser's value is exactly minus the winner's.  elo_vs_model, price_only
+    and rank_gap are; every per-player covariate, run_vs_price included,
+    is not.
+
+    It matters because of how the paired sites apply a curve.  A per-player
+    covariate fits c(x) on each player's own value, and the match shift is
+    c(x_w) - c(x_l).  A match-level covariate's loser row sits in the
+    mirrored bucket with the opposite residual, so its fitted curve is odd
+    and c(x_w) - c(x_l) is 2*c(x_w): TWICE the residual it fitted.  It is
+    applied at half weight, 0.5*(c(x_w) - c(x_l)), which is once per match
+    (pair_adj).  Until 2026-12-12 every paired site applied it twice, and
+    `add elo_vs_model` printed +0.00048 HURTS for a -0.00073 gain.
+
+    Detected from the pairs rather than kept as a list.  A name qualifies
+    when, on the pairs where both sides have a value and at least one is
+    non-zero, x_l == -x_w (within tol) on at least `share` of them.  A pair
+    of zeros says nothing (0 == -0): wo_90d, entry and home are zero for
+    both players in most matches and are per-player all the same.
+    run_vs_price mirrors on only about 60% of the pairs where it is not
+    zero, because event_matches differs between the players, and is not
+    halved; the three match-level ones mirror on all of them, and no other
+    cached covariate on more than 5%.  Values only, never results, so
+    detecting on every pair leaks nothing.
+    """
+    out = set()
+    for nm in names:
+        seen = mirror = 0
+        for w, l in pairs:
+            a, b = value_of(nm, w), value_of(nm, l)
+            if a is None or b is None or (a == 0 and b == 0):
+                continue
+            seen += 1
+            mirror += abs(a + b) <= tol
+        if seen and mirror >= share * seen:
+            out.add(nm)
+    return out
+
+
+def pair_adj(w, l, curves, names, half=()):
+    """The winner's net curve shift for one match, before the scale:
+    c(x_w) - c(x_l) for a per-player covariate, half that for a
+    match-level one (match_level), so each is applied once per match."""
+    adj = 0.0
+    for nm in names:
+        d = (curves[nm].get(bucket_of(nm, value_of(nm, w)), 0.0)
+             - curves[nm].get(bucket_of(nm, value_of(nm, l)), 0.0))
+        adj += 0.5 * d if nm in half else d
+    return adj
+
+
 def antisym(rows, names, folds=4, mode="add", quiet=False,
-            scales=(0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0)):
+            scales=(0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0), half=None,
+            detail=None):
     """Score the curves the way price.py actually APPLIES them, and ask
     whether the way it applies them is right.
 
@@ -533,14 +607,30 @@ def antisym(rows, names, folds=4, mode="add", quiet=False,
     That is exactly the condition rule 9 demands before a winner-oriented
     evaluation is legitimate.
 
+    A match-level covariate (match_level: elo_vs_model, price_only,
+    rank_gap) enters at half weight, once per match, so every name is
+    measured at the size it fitted and the scale grid means the same thing
+    for all of them.  `half` overrides the detection: selftest passes an
+    empty set to show the double count it guards against.
+
     Curves are fitted on each fold's TRAIN half only; the scale is read off
     the training rows too, and the honest column is the last one.
+
+    `detail`, a dict when given, is filled with what was applied and what
+    it scored, so a caller reports the harness's own numbers rather than
+    recomputing them: "half" (the names applied once per match), "fixed"
+    (scale -> log loss over every fold's test matches at that fixed scale),
+    "matches" (how many that is) and "pairs" (every match paired).
     """
     pairs = match_pairs(rows)
     say = (lambda *_a, **_k: None) if quiet else print
     say(f"    application: {mode}")
     n = len(pairs)
     say(f"    {n:,} matches paired from {len(rows):,} player-rows")
+    if half is None:
+        half = match_level(pairs, names)
+    if half:
+        say(f"    match-level, applied once per match: {sorted(half)}")
     edges = [int(n * i / (folds + 1)) for i in range(folds + 2)]
 
     put = apply_logit if mode == "logit" else apply_curve
@@ -548,12 +638,7 @@ def antisym(rows, names, folds=4, mode="add", quiet=False,
     def loss_at(chunk, curves, scale):
         tot = 0.0
         for w, l in chunk:
-            adj = 0.0
-            for nm in names:
-                bw = bucket_of(nm, value_of(nm, w))
-                bl = bucket_of(nm, value_of(nm, l))
-                adj += (curves[nm].get(bw, 0.0) - curves[nm].get(bl, 0.0))
-            q = put(w["p"], scale * adj / 2.0)
+            q = put(w["p"], scale * pair_adj(w, l, curves, names, half) / 2.0)
             tot -= math.log(max(q, 1e-12))
         return tot / max(len(chunk), 1)
 
@@ -587,12 +672,16 @@ def antisym(rows, names, folds=4, mode="add", quiet=False,
     # that helps 4/4 is a result; one that helps 3/4 by more is a coin toss.
     say()
     say(f"    {'fixed scale':>12} {'all folds':>10} {'vs x0':>9} {'folds helped':>13}")
+    fixed = {}
     for si, sc in enumerate(scales):
         tot = sum(per_fold[si][j] * sizes[j] for j in range(len(sizes))) / seen
+        fixed[sc] = tot
         helped = sum(1 for j in range(len(sizes))
                      if per_fold[si][j] < per_fold[scales.index(0.0)][j])
         say(f"    {sc:>12g} {tot:>10.5f} {tot - tot_base / seen:>+9.5f} "
               f"{helped:>10}/{len(sizes)}")
+    if detail is not None:
+        detail.update(half=set(half), fixed=fixed, matches=seen, pairs=n)
     say()
     say(f"    no curves                             {tot_base / seen:.5f}")
     say(f"    curves as price.py applies them (x2)  {tot_half / seen:.5f}"
@@ -678,21 +767,43 @@ def player_traits(rows):
     return out
 
 
-def write(rows, names=None, k=None):
+def write(rows, names=None, k=None, path=None):
     """Fit the adopted curves on the whole cache and write fitted_curves.json.
 
     Rule 7: write back what was actually used.  Until now this file was
     maintained by hand, which meant the note inside it described a state the
     code had moved on from -- it still claimed the curves were worth
-    -0.0008 and closed 3% of the market gap, both superseded.
+    -0.0008 and closed 3% of the market gap, both superseded.  The note's
+    first sentence is measured here, on the cache the curves are fitted
+    from (antisym at k against no curves), so a rewrite cannot carry
+    another cache's headline; the rest is the dated record.
 
     `k` is the magnitude price.py applies (its log-odds shift is 4*k*adj);
     it is written into the file so price.py and this harness cannot differ.
+    A match-level curve (match_level) is listed under "match_level", which
+    price.py applies at half weight; the list is the one antisym reports it
+    applied, it is written only when there is one, and none of the shipped
+    curves is.  `path` is where the file goes, fitted_curves.json unless
+    given (selftest writes a synthetic curve elsewhere and prices from it).
     Also writes data/player_traits.json, the per-player residual traits a
     live price reads (player_traits), whenever a trait curve is adopted.
     """
+    import datetime as dt
     names = names or ADOPTED
     k = _shipped_k() if k is None else k
+    path = path or OUT
+    info = {}
+    antisym(rows, names, mode="logit", scales=(0.0, 2 * k), quiet=True,
+            detail=info)
+    half = sorted(info["half"])
+    last = dt.date(2000, 1, 1) + dt.timedelta(days=max(r["day"] for r in rows))
+    base, cur = info["fixed"][0.0], info["fixed"][2 * k]
+    head = (f"Measured when this file was written, on the cache it was fitted "
+            f"from ({len(rows):,} player-rows, events through {last}): the "
+            f"{len(names)} curves at k={k:g} are worth {cur - base:+.5f} nats "
+            f"out of sample, no curves {base:.5f} -> {cur:.5f} on "
+            f"{info['matches']:,} test matches (antisym --logit: 4 rolling "
+            f"folds, each fitted on the matches before it). ")
     curves, counts = {}, {}
     for nm in names:
         c, n = fit_curve(rows, nm)
@@ -706,7 +817,7 @@ def write(rows, names=None, k=None):
         print(f"  wrote {TRAITS}  ({len(tr):,} players)")
     doc = {
         "k": k,
-        "_note": (
+        "_note": head + (
             "Residual adjustments to a player's win probability, indexed by "
             "bucket. Fitted on walk-forward residuals (never on the data "
             "that fitted the ratings), shrunk toward zero by n/(n+%g), and "
@@ -771,6 +882,13 @@ def write(rows, names=None, k=None):
             "and opp_lefty (hurt alone), bo_diff_prior (hurts alone); entry "
             "type ADDS -0.00047 but cannot be known live before a player's "
             "first match at an event, so it waits for a draw source. "
+            "2026-12-12: those rank_gap and elo_vs_model figures, like every "
+            "match-level candidate's before that day, were measured with the "
+            "curve applied twice per match (curves.match_level). Applied once "
+            "onto the six: elo_vs_model -0.00073 (-0.00066 on the cache priced "
+            "with the full history), which no live price can use while "
+            "price.py has no Elo (tools/eloterm.py); rank_gap +0.00031 "
+            "(+0.00044), still rejected. "
             "REJECTED, each because it makes the SET worse or adds nothing: "
             "event_matches (raw wins banked -- the signal is margin, not "
             "count), bp_form (break points saved: clutch is noise), "
@@ -783,12 +901,18 @@ def write(rows, names=None, k=None):
         "curves": curves,
         "n": counts,
     }
-    with open(OUT, "w") as fh:
+    if half:
+        doc["match_level"] = half
+    with open(path, "w") as fh:
         json.dump(doc, fh, indent=1)
-    print(f"  wrote {OUT}")
+    print(f"  wrote {path}")
+    print(f"    the note opens with this cache's figure: {cur - base:+.5f} at "
+          f"k={k:g}, no curves {base:.5f} -> {cur:.5f} on "
+          f"{info['matches']:,} test matches")
     for nm in names:
         tot = sum(counts[nm].values())
-        print(f"    {nm:<18} {len(curves[nm])} buckets, {tot:,} rows")
+        print(f"    {nm:<18} {len(curves[nm])} buckets, {tot:,} rows"
+              + ("  (match-level: half weight)" if nm in half else ""))
     return doc
 
 
@@ -800,6 +924,10 @@ def forward(rows, base, cands, k=None, folds=4):
     of six candidates was 0.005 WORSE than the six adopted curves alone, and
     every ranking-shaped candidate "hurt" it -- so the question that can
     adopt one is what it adds to the shipped set by itself.
+
+    A match-level candidate (elo_vs_model, price_only, rank_gap) is applied
+    once per match, as antisym applies it; the line says so, from what
+    antisym reports it applied.
     """
     k = _shipped_k() if k is None else k
     full = antisym(rows, base, folds=folds, mode="logit", scales=(0.0, 2 * k),
@@ -808,12 +936,15 @@ def forward(rows, base, cands, k=None, folds=4):
     print(f"  {'(nothing)':<20} {full:>15.5f} {'':>18}")
     out = {}
     for nm in cands:
+        info = {}
         v = antisym(rows, base + [nm], folds=folds, mode="logit",
-                    scales=(0.0, 2 * k), quiet=True)
+                    scales=(0.0, 2 * k), quiet=True, detail=info)
         out[nm] = v - full
         verdict = ("ADDS" if v - full < -1e-5 else
                    "nothing" if v - full < 1e-5 else "HURTS")
-        print(f"  {nm:<20} {v:>15.5f} {v - full:>+18.5f}  {verdict}")
+        print(f"  {nm:<20} {v:>15.5f} {v - full:>+18.5f}  {verdict}"
+              + ("  (match-level: once per match)" if nm in info["half"]
+                 else ""))
     return out
 
 
@@ -833,14 +964,146 @@ def leave_one_out(rows, names, k=None, folds=4):
     print(f"  {'(nothing)':<20} {full:>15.5f} {'':>18}")
     out = {}
     for nm in names:
+        # dropping the only curve leaves none, which antisym scores as the
+        # uncurved price (until 2026-12-12 it was taken as a loss of 0.0)
         rest = [x for x in names if x != nm]
-        v = (antisym(rows, rest, folds=folds, mode="logit",
-                     scales=(0.0, 2 * k), quiet=True) if rest else 0.0)
+        v = antisym(rows, rest, folds=folds, mode="logit",
+                    scales=(0.0, 2 * k), quiet=True)
         out[nm] = v - full
         verdict = ("earns it" if v - full > 1e-5 else
                    "DEAD WEIGHT" if v - full > -1e-5 else "HURTS THE SET")
         print(f"  {nm:<20} {v:>15.5f} {v - full:>+18.5f}  {verdict}")
     return out
+
+
+def selftest(n=30000, beta=0.06, seed=2026):
+    """The harness must size a match-level curve and a per-player curve
+    alike, and a live price must apply what the harness writes.  Synthetic,
+    so no cache is needed, and run through the functions `antisym`, `add`,
+    `loo` and `write` run -- never a copy of their arithmetic.
+
+    Two covariates carry the SAME true effect, a log-odds shift of
+    4*beta*s(x) with s a step of -1, 0 or +1.  One is per-player: each side
+    has its own draw u, and the shift is 4*beta*(s(u_a) - s(u_b)).  The
+    other is its match-level twin: one draw v per match, seen as +v by one
+    side and -v by the other, and the shift is 4*beta*s(v).
+
+    antisym scores each on its rolling folds (curves fitted on each fold's
+    earlier matches) at every scale of its grid (x2 is k = 1).  Both must
+    be best near x2, at the same scale, and antisym must report the twin,
+    and only the twin, as applied once per match; forward (`add`) must
+    label it so, and leave_one_out (`loo`) must charge for dropping each
+    what `add` credits for adding it.  The check has teeth: told to apply
+    nothing at half weight, antisym finds the twin best at x1 -- the double
+    count that sat in the harness until 2026-12-12 (`add elo_vs_model`
+    +0.00048 HURTS for a -0.00073 gain).
+
+    Rule 19: write() puts each curve in a file and price.py prices from
+    that file.  A's price.player_curve_adj minus B's must equal pair_adj
+    with the half weight antisym applied, on every synthetic match, so a
+    file that loses the "match_level" tag (and would apply the twin twice
+    live) fails here.
+    """
+    import contextlib
+    import io
+    import random
+    import tempfile
+    import price as P
+    rng = random.Random(seed)
+    step = (lambda x: -1.0 if x < -0.5 else 1.0 if x >= 0.5 else 0.0)
+    edges = [-9, -0.5, 0.5, 9]
+    names = ("_selftest_player", "_selftest_match")
+    for nm in names:
+        BUCKETS[nm] = edges
+    shipped = dict(P._FC)            # mutated in place below, restored after
+    tmp = tempfile.TemporaryDirectory()
+    bad = 0
+
+    def check(ok, msg):
+        nonlocal bad
+        bad += not ok
+        print(f"  {msg}   {'ok' if ok else 'FAIL'}")
+
+    try:
+        best = {}
+        for nm in names:
+            rows = []
+            for i in range(n):
+                p = rng.uniform(0.4, 0.6)
+                if nm == "_selftest_player":
+                    xa, xb = rng.uniform(-1, 1), rng.uniform(-1, 1)
+                    z = 4.0 * beta * (step(xa) - step(xb))
+                else:
+                    xa = rng.uniform(-1.5, 1.5)
+                    xb = -xa
+                    z = 4.0 * beta * step(xa)
+                q = 1.0 / (1.0 + math.exp(-(_logit(p) + z)))
+                a_won = rng.random() < q
+                ra = {"day": i // 50, "p": p, "y": int(a_won), "pid": 2 * i,
+                      "f": {nm: xa}}
+                rb = {"day": i // 50, "p": 1 - p, "y": int(not a_won),
+                      "pid": 2 * i + 1, "f": {nm: xb}}
+                rows += [ra, rb] if a_won else [rb, ra]
+            want = {nm} if nm == "_selftest_match" else set()
+
+            # the harness itself, at every scale of its grid
+            info = {}
+            antisym(rows, [nm], mode="logit", quiet=True, detail=info)
+            best[nm] = min(info["fixed"], key=info["fixed"].get)
+            check(info["half"] == want,
+                  f"{nm:<17} antisym applies it once per match: "
+                  f"{bool(info['half'])!s:<5} (expected {bool(want)})")
+            if want:
+                twice = {}
+                antisym(rows, [nm], mode="logit", quiet=True, half=set(),
+                        detail=twice)
+                best["doubled"] = min(twice["fixed"], key=twice["fixed"].get)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                gain = forward(rows, [], [nm], k=1.0)[nm]
+            said = "(match-level: once per match)" in out.getvalue()
+            check(said == bool(want),
+                  f"{nm:<17} `add` labels it match-level: {said!s:<5} "
+                  f"(expected {bool(want)})")
+            with contextlib.redirect_stdout(io.StringIO()):
+                cost = leave_one_out(rows, [nm], k=1.0)[nm]
+            check(gain < 0 and abs(gain + cost) < 1e-12,
+                  f"{nm:<17} `add` gains {gain:+.5f}, `loo` costs "
+                  f"{cost:+.5f} to drop it")
+
+            # the live path: price.py reading the file write() wrote
+            path = os.path.join(tmp.name, "fitted_curves.json")
+            with contextlib.redirect_stdout(io.StringIO()):
+                write(rows, [nm], k=1.0, path=path)
+            with open(path) as fh:
+                doc = json.load(fh)
+            P._FC.clear()
+            P._FC.update(doc)
+            got = {nm: {int(b): v for b, v in doc["curves"][nm].items()}}
+            diff = max(abs(P.player_curve_adj(w["f"])
+                           - P.player_curve_adj(l["f"])
+                           - pair_adj(w, l, got, [nm], info["half"]))
+                       for w, l in match_pairs(rows))
+            check(diff < 1e-12,
+                  f"{nm:<17} price.py from write()'s file, A - B == harness: "
+                  f"max |diff| {diff:.1e}")
+        gap = abs(best["_selftest_match"] - best["_selftest_player"])
+        check(gap <= 0.5 and all(1.5 <= best[nm] <= 2.5 for nm in names),
+              f"antisym's best scale: per-player x{best['_selftest_player']:g}"
+              f", match-level x{best['_selftest_match']:g} (x2 is k = 1)")
+        # and the check has teeth: the old double count must fail it
+        check(best["doubled"] <= 1.0,
+              f"match-level applied twice instead: best x{best['doubled']:g}"
+              f" -- the double count this guards against")
+    finally:
+        for nm in names:
+            BUCKETS.pop(nm, None)
+        P._FC.clear()
+        P._FC.update(shipped)
+        tmp.cleanup()
+    print("  curve harness and live price apply match-level and per-player "
+          "curves alike: " + ("PASS" if not bad else f"FAIL ({bad})"))
+    return 1 if bad else 0
 
 
 def main():
@@ -880,20 +1143,24 @@ def main():
         rows = load_cache()
         args = sys.argv[2:]
         mode = "logit" if "--logit" in args else "add"
-        names = [a for a in args if not a.startswith("-")] or \
-            ["matches_28d", "event_gwp", "event_sets_lost"]
+        # no names: the curves price.py ships.  Until 2026-12-12 the default
+        # was three names, two of them dropped curves, so the documented
+        # command scored a layer that does not ship (-0.00082, not -0.00403)
+        names = [a for a in args if not a.startswith("-")] or list(ADOPTED)
         print(f"antisymmetric application of {names}, rolling folds:")
         antisym(rows, names, mode=mode)
         return 0
     if cmd == "combined":
         rows = load_cache()
-        names = sys.argv[2:] or ["matches_28d", "event_gwp"]
+        names = sys.argv[2:] or list(ADOPTED)
         print(f"combined curves {names}, rolling folds:")
         combined(rows, names)
         return 0
     if cmd == "build":
         build_cache()
         return 0
+    if cmd == "selftest":
+        return selftest()
     if cmd == "reliability":
         rows = load_cache()
         print("split-half reliability of a player's own residual mean "

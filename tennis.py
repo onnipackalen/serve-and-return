@@ -76,6 +76,8 @@ def main():
                  "venue table consistent (unplaced new events listed)"),
                 ("players.py", [], "name resolution + line parsing"),
                 ("features.py", [], "workload derivation"),
+                ("tools/curves.py", ["selftest"],
+                 "curve harness: match-level curves applied once"),
                 ("price.py", ["--gate"],
                  "live in-event update: clock-free, no double count"),
                 ("backtest.py", ["--gate"],

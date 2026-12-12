@@ -24,13 +24,15 @@ standard error or two of zero says the model adds nothing measurable given
 the close, not that its departures point the wrong way.
 
 The model price here is the walk-forward rating path before the residual
-curves, priced the way M4 prices it.  The two walks refit on the same 7-day
-schedule and score the same matches; what differs is the history behind each
-refit: disagree.py's records start in 2013 and m4.py's ten years before the
-season scored, so the 12-year long window inside weights.derive (the rating
-behind the prior, the surface contrast and the form volatility) holds
-2013-14 here and not in m4.  So "model alone" differs from m4's figure in the
-fourth decimal (2025: 0.62201 here, 0.62214 in m4, 2026-12-07).
+curves, priced the way M4 prices it: the two walks refit on the same 7-day
+schedule, from the history weights.build loads (backtest.history_from), and
+score the same matches, so "model alone" is m4's figure (2025: 0.62193 on
+2,388 matches in both, 2026-12-12).  Until 2026-12-12 they differed in the
+fourth decimal (0.62201 here, 0.62214 in m4, 2026-12-07): disagree.py's
+records started in 2013 and m4.py's ten years before the season scored, so
+the 12-year long window inside weights.derive (the rating behind the prior,
+the surface contrast and the form volatility) was short in every m4 refit
+and in disagree.py's first season.
 """
 import json
 import math

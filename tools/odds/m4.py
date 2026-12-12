@@ -91,16 +91,21 @@ def main():
     pairs, fails, _unres = join(odds, matches)
     print(f"joined {len(pairs):,}/{len(odds):,} odds rows to archive matches")
 
-    # walk-forward model prices.  The burn-in inside walk_forward needs
-    # several years of history before the season being scored.
-    y0 = year - 10
-    print(f"pricing walk-forward from {y0} (this is the slow part) ...",
-          flush=True)
+    # walk-forward model prices, from the model that ships: every refit sees
+    # the history weights.build loads (backtest.history_from).  Until
+    # 2026-12-12 the records began ten years before the season, two short of
+    # the 12-year long window behind the prior, the surface contrast and
+    # form_sd.  Pricing starts a season early, since a season's first events
+    # start in late December (2024-12-30 for 2025).
+    y0 = B.history_from(year - 1)
+    print(f"pricing walk-forward from {year - 1}, records from {y0} "
+          f"(this is the slow part) ...", flush=True)
     recs = B.records(y0, year + 1)
     scale = B._FP.get("form_scale", 0.85)
     dens_w = B._FP.get("dens_w", 0.0)
     model_p = {}
-    for idx, tup in B.walk_forward(recs, player_mode=True):
+    for idx, tup in B.walk_forward(recs, player_mode=True,
+                                   start=to_day(f"{year - 1}0101")):
         day, w_id, l_id = recs[idx][0], recs[idx][1], recs[idx][2]
         # keyed by the match, round included: a group match and a final
         # between the same two players share (day, winner, loser)
