@@ -5,56 +5,75 @@
     "surface": true,
     "stages": false,
     "event_w": 2.0,
-    "carry": true
+    "carry": true,
+    "unrated_dc": 0.035
   },
   "results": [
     {
       "config": "shipped",
-      "scale": 0.6,
-      "test_log_loss": 0.6092910681985829,
+      "scale": {
+        "3": 0.7,
+        "5": 0.5
+      },
+      "test_log_loss": 0.6078700391618591,
       "vs_first": -0.0,
       "paired_t": 0.0,
-      "n_test": 22390
+      "n_test": 22484
     },
     {
       "config": "three-stage serve ON",
-      "scale": 0.3,
-      "test_log_loss": 0.6142414551536158,
-      "vs_first": 0.004950386955032912,
-      "paired_t": -8.063070047105818,
-      "n_test": 22390
+      "scale": {
+        "3": 0.3,
+        "5": 0.3
+      },
+      "test_log_loss": 0.6133948780072501,
+      "vs_first": 0.005524838845390927,
+      "paired_t": -10.257833199923873,
+      "n_test": 22484
     },
     {
       "config": "in-event update OFF",
-      "scale": 0.7,
-      "test_log_loss": 0.6105080086031106,
-      "vs_first": 0.0012169404045277716,
-      "paired_t": -4.177829931882831,
-      "n_test": 22390
+      "scale": {
+        "3": 0.7,
+        "5": 0.5
+      },
+      "test_log_loss": 0.6093500000827474,
+      "vs_first": 0.0014799609208882303,
+      "paired_t": -5.578578402061023,
+      "n_test": 22484
     },
     {
       "config": "both of those flipped",
-      "scale": 0.4,
-      "test_log_loss": 0.6151331671702549,
-      "vs_first": 0.005842098971672037,
-      "paired_t": -9.12500529272277,
-      "n_test": 22390
+      "scale": {
+        "3": 0.4,
+        "5": 0.3
+      },
+      "test_log_loss": 0.6147215962697219,
+      "vs_first": 0.0068515571078627225,
+      "paired_t": -11.636052257129474,
+      "n_test": 22484
     },
     {
       "config": "surface carry-over OFF",
-      "scale": 0.85,
-      "test_log_loss": 0.6269022617662209,
-      "vs_first": 0.017611193567638024,
-      "paired_t": -13.403767287988412,
-      "n_test": 22390
+      "scale": {
+        "3": 0.85,
+        "5": 0.6
+      },
+      "test_log_loss": 0.624589823954055,
+      "vs_first": 0.016719784792195845,
+      "paired_t": -13.522347085491813,
+      "n_test": 22484
     },
     {
       "config": "no surface split at all",
-      "scale": 0.6,
-      "test_log_loss": 0.6126182754039509,
-      "vs_first": 0.003327207205367979,
-      "paired_t": -3.9030711250705594,
-      "n_test": 22390
+      "scale": {
+        "3": 0.7,
+        "5": 0.4
+      },
+      "test_log_loss": 0.6113314125664026,
+      "vs_first": 0.003461373404543393,
+      "paired_t": -4.323529334068122,
+      "n_test": 22484
     }
   ]
 }

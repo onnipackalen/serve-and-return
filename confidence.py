@@ -95,6 +95,11 @@ def features(min_pts, matches_28d_min, comeback):
     the bands a live price is actually in -- until those results reach the
     as-of day (see MEASURED_DEFICIT).  `fit` on this cache would write the
     every-level numbers.
+
+    2026-12-12, later the same day: they reach it (data/manual_qual_chall.csv
+    to 2026-12-07), so a live price counts what the cache counts, and the
+    refit chain's `fit` shipped the every-level band: GOOD / FAIR / LOW
+    -0.0017 / +0.0045 / +0.0490 on 5,744 / 8,360 / 327 matches.
     """
     return {
         # not fitted: below the harness's floor there is no measurement
@@ -161,7 +166,11 @@ BANDS = [(0, 0, "GOOD"), (1, 2, "FAIR"), (3, 99, "LOW")]
 # qualifying/Challenger results reach the as-of day (handoff Next step 0),
 # keep these even though the chain's `disagree.py bands` prints the new
 # dict; copy that in when they do.
-MEASURED_DEFICIT = {"GOOD": 0.0130, "FAIR": 0.0201, "LOW": 0.0307}
+# 2026-12-12, later: they do -- data/manual_qual_chall.csv carries them to
+# 2026-12-07 -- so the refit chain's new dict is copied in, measured on the
+# every-level counts a live price now sorts on: GOOD 0.0130 -> 0.0167, FAIR
+# 0.0201 -> 0.0173, LOW 0.0307 -> 0.0593 (1,944 / 2,914 / 118 matches).
+MEASURED_DEFICIT = {"GOOD": 0.0167, "FAIR": 0.0173, "LOW": 0.0593}
 
 
 def band(f):

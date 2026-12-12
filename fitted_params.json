@@ -24,8 +24,8 @@
   "dens_w": 0.4,
   "elo_k": 20,
   "calibration_b": 1.0,
-  "calibration_b_measured": 1.0111970520022635,
-  "calibration_b_tour": 0.9730474330109944,
+  "calibration_b_measured": 1.0177213472130129,
+  "calibration_b_tour": 0.9818370364759709,
   "half_life_days": 270,
   "prior_weight": 150.0,
   "age_m_young": 0.5,
@@ -44,70 +44,70 @@
   "prior_evidence": 150.0,
   "unrated_dc": 0.035,
   "train_years": 5,
-  "test_log_loss": 0.6084433898595811,
-  "test_matches": 22390,
+  "test_log_loss": 0.6078700391618591,
+  "test_matches": 22484,
   "test_cut_day": 6376,
   "records_from": 2005,
-  "elo_log_loss": 0.6180072585726606,
-  "elo_main_log_loss": 0.6276723058809967,
+  "elo_log_loss": 0.6177929177960277,
+  "elo_main_log_loss": 0.6276208626330818,
   "elo_k_main": 16,
-  "elo_margin_t": 7.327345327177771,
-  "elo_margin_t_week": 6.585906427440652,
-  "elo_surface_log_loss": 0.6114936150952742,
+  "elo_margin_t": 7.714670967910692,
+  "elo_margin_t_week": 7.344656267384114,
+  "elo_surface_log_loss": 0.6113332808023295,
   "elo_surface_k": 350,
   "elo_surface_shape": 0.5,
   "elo_surface_blend": 0.4,
-  "elo_surface_margin": 0.0024438713055042905,
-  "elo_surface_margin_t": 2.050370348381674,
-  "elo_surface_margin_t_week": 1.9803147490908346,
-  "elo_surface_margin_train": 0.0016884795815023423,
-  "elo_surface_margin_train_t": 1.4171303625845804,
-  "test_log_loss_uncalibrated": 0.6084433898595811,
-  "test_log_loss_calibrated": 0.6085227009608769,
+  "elo_surface_margin": 0.003463241640470365,
+  "elo_surface_margin_t": 2.9263431456865905,
+  "elo_surface_margin_t_week": 2.8499859508766585,
+  "elo_surface_margin_train": 0.00258707591420187,
+  "elo_surface_margin_train_t": 2.1734664895489213,
+  "test_log_loss_uncalibrated": 0.6078700391618591,
+  "test_log_loss_calibrated": 0.6079757715975267,
   "test_ladder": [
     {
       "rung": "+ calibration",
-      "log_loss": 0.6138386255264643,
-      "vs_previous": -0.0002377650092811955,
-      "paired_t": 3.5530702724237138
+      "log_loss": 0.6132659129048531,
+      "vs_previous": -0.00013521663338484274,
+      "paired_t": 3.0387369844688394
     },
     {
       "rung": "per-player surface + form (scale 0.70/0.50)",
-      "log_loss": 0.6100088084100864
+      "log_loss": 0.609439016659957
     },
     {
       "rung": "+ in-event update",
-      "log_loss": 0.6085129787988187,
-      "vs_previous": -0.001495829611267704,
-      "paired_t": 4.932143725836479
+      "log_loss": 0.6079322342157725,
+      "vs_previous": -0.001506782444184641,
+      "paired_t": 5.654802327853825
     },
     {
       "rung": "+ air density (w=0.40)",
-      "log_loss": 0.6084433898595811,
-      "vs_previous": -6.958893923760551e-05,
-      "paired_t": 3.5719506861674373
+      "log_loss": 0.6078700391618591,
+      "vs_previous": -6.219505391324816e-05,
+      "paired_t": 3.2271965697681506
     },
     {
       "rung": "+ calibration",
-      "log_loss": 0.6085227009608769,
-      "vs_previous": 7.931110129572479e-05,
-      "paired_t": -2.884679434381867
+      "log_loss": 0.6079757715975267,
+      "vs_previous": 0.00010573243566752526,
+      "paired_t": -2.455802210956326
     },
     {
       "rung": "three-stage serve ON (not shipped)",
-      "log_loss": 0.6148183093587726,
-      "vs_shipped": 0.006374919499191419,
-      "paired_t": -9.524535719296829
+      "log_loss": 0.6141228681299481,
+      "vs_shipped": 0.006252828968088941,
+      "paired_t": -9.658535646884603
     }
   ],
-  "scorable_matches": 43362,
+  "scorable_matches": 43553,
   "news_w": 1.0,
-  "fitted_on": "2005-2026 walk-forward, train half (20972 matches)",
-  "note": "Calibration DISABLED (b=1.0). Measured slope 1.019, but applying it made test log loss WORSE (0.60905 -> 0.60919): fitting per-player form_sd absorbs the overconfidence it was built to fix. dens_w is fitted but worth ~0.00006 on moneyline -- air density is symmetric, so its value should show up on games totals, not match winner. Refit with backtest.py after any model change.",
+  "fitted_on": "2005-2026 walk-forward, train half (21069 matches)",
+  "note": "Calibration DISABLED (b=1.0). Measured slope 1.018, but applying it made test log loss WORSE (0.60787 -> 0.60798): fitting per-player form_sd absorbs the overconfidence it was built to fix. dens_w is fitted but worth ~0.00006 on moneyline -- air density is symmetric, so its value should show up on games totals, not match winner. Refit with backtest.py after any model change.",
   "elo_after_curves": {
-    "test_matches": 22390,
-    "model_log_loss": 0.6090715430557778,
-    "model_curves_log_loss": 0.6050162963244389,
+    "test_matches": 22484,
+    "model_log_loss": 0.6078700391618591,
+    "model_curves_log_loss": 0.6034669571975568,
     "curves": [
       "matches_28d",
       "home",
@@ -118,50 +118,50 @@
     ],
     "k": 1.0,
     "plain": {
-      "log_loss": 0.6180072585726606,
-      "margin_before": 0.008935715516882731,
-      "t_before": 6.942473593089612,
-      "margin": 0.012990962248221674,
-      "t": 9.851105341913234,
-      "t_week": 9.471251281533371,
+      "log_loss": 0.6177929177960277,
+      "margin_before": 0.009922878634168585,
+      "t_before": 7.714670967910692,
+      "margin": 0.014325960598470949,
+      "t": 10.668314933082375,
+      "t_week": 10.392037742200433,
       "halves": [
         {
-          "n": 11195,
-          "margin_before": 0.010195899009313366,
-          "t_before": 5.59569482523716,
-          "margin": 0.013882440584622815,
-          "t": 7.353268636132831
+          "n": 11242,
+          "margin_before": 0.011019803675562625,
+          "t_before": 6.017374473485879,
+          "margin": 0.015285138064979657,
+          "t": 7.984793569343515
         },
         {
-          "n": 11195,
-          "margin_before": 0.007675532024452099,
-          "t_before": 4.221044162870954,
-          "margin": 0.012099483911820532,
-          "t": 6.569495818566386
+          "n": 11242,
+          "margin_before": 0.008825953592774544,
+          "t_before": 4.885316413424927,
+          "margin": 0.01336678313196224,
+          "t": 7.095667054234885
         }
       ]
     },
     "surface": {
-      "log_loss": 0.6114936150952742,
-      "margin_before": 0.0024220720394963675,
-      "t_before": 2.0281990916607646,
-      "margin": 0.006477318770835308,
-      "t": 5.320495981944758,
-      "t_week": 5.052804059440545,
+      "log_loss": 0.6113332808023295,
+      "margin_before": 0.003463241640470365,
+      "t_before": 2.9263431456865905,
+      "margin": 0.007866323604772728,
+      "t": 6.421513777105057,
+      "t_week": 6.224088285238411,
       "halves": [
         {
-          "n": 11195,
-          "margin_before": 0.0025357625495996826,
-          "t_before": 1.4565049440205955,
-          "margin": 0.006222304124909132,
-          "t": 3.4474249907464904
+          "n": 11242,
+          "margin_before": 0.0033533976791504886,
+          "t_before": 1.9419075339655405,
+          "margin": 0.007618732068567521,
+          "t": 4.23252883915487
         },
         {
-          "n": 11195,
-          "margin_before": 0.0023083815293930515,
-          "t_before": 1.4117444492851035,
-          "margin": 0.006732333416761486,
-          "t": 4.119303319883015
+          "n": 11242,
+          "margin_before": 0.0035730856017902398,
+          "t_before": 2.2071974513055204,
+          "margin": 0.008113915140977934,
+          "t": 4.881743146596446
         }
       ]
     },
