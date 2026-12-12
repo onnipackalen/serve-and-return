@@ -21,6 +21,8 @@ weather_cache.json
 # --- derived DATASETS: per-player or per-match, so share-alike applies ---
 weights.json
 data/manual_matches.csv
+data/manual_qual_chall.csv
+data/ta_raw_rows.csv
 data/birthdays.json
 data/player_traits.json
 data/market_check.json

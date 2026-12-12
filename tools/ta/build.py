@@ -1,17 +1,30 @@
 """Turn Tennis Abstract fragments into Sackmann-schema rows for the gap.
 
-Only matches after the archive's last tournament date are emitted, because
-load.py appends manual_matches.csv without deduplicating.
+Only matches after the archive's last tournament date with stats (CUT) are
+emitted: the archive's own rows win before it.  load() still keys its merge,
+so an overlap is deduplicated rather than counted twice.
 """
 import csv, glob, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))))
 from parse_frag import parse
 from recon import solve, best, games
+from load import DATA_DIR, MANUAL, NoData
 
 S = os.path.dirname(os.path.abspath(__file__))
 FRAGS = os.path.join(S, "frags")
+# load.py's: the archive's directory, which TENNIS_DATA moves.  Until
+# 2026-12-12 this was fixed to the repository's data/ (anchored to this file,
+# after a working-directory-relative path read nothing and every player was
+# minted), so with the archive elsewhere the rebuild minted every id again
+# and wrote a file load() did not read.
+SACK = DATA_DIR
+
+
 def _archive_cut(root=None):
-    """The last tournament date the archive has USABLE STATS for.
+    """The last tournament date the archive has USABLE STATS for, or None
+    when there is no archive there at all (require_archive says so).
 
     Not the last date it has rows for.  The mirror was snapshotted while
     Roland Garros 2026 was in progress, so the archive holds all 127 of its
@@ -22,11 +35,12 @@ def _archive_cut(root=None):
     freeze breaks.
 
     Deriving it from the data means the next freeze cannot repeat this.
+    Until 2026-12-12 a missing archive silently gave a hard-coded 20260525,
+    a week late, and a rebuild with no previous file lost Roland Garros.
     """
     import csv as _csv
     import glob as _glob
-    root = root or os.path.join(os.path.dirname(os.path.dirname(S)),
-                                "data", "sackmann", "atp")
+    root = root or SACK
     best_date = "00000000"
     for fn in _glob.glob(os.path.join(root, "atp_matches_2*.csv")):
         try:
@@ -37,13 +51,32 @@ def _archive_cut(root=None):
                         best_date = r["tourney_date"]
         except OSError:
             continue
-    return best_date if best_date > "00000000" else "20260525"
+    return best_date if best_date > "00000000" else None
 
 
 CUT = os.environ.get("TA_CUT") or _archive_cut()
-# anchored to this file: a relative path read NOTHING when the script ran
-# from anywhere but the repository root, and every player was then minted
-SACK = os.path.join(os.path.dirname(os.path.dirname(S)), "data", "sackmann", "atp")
+
+
+def require_archive(what="the tennisabstract rebuild"):
+    """Refuse, loudly, when the archive is not where load() reads it.
+
+    Without it every player is minted a new id (nothing to resolve names
+    against) and there is no cut to rebuild from -- a rebuild that exits 0
+    having written a file of strangers.  Raises load.NoData (exit status 1)
+    with what to do."""
+    if CUT and os.path.exists(os.path.join(SACK, "atp_players.csv")):
+        return CUT
+    raise NoData(
+        f"no match archive, so {what} cannot run.\n\n"
+        f"  looked in : {SACK}\n"
+        "  expected  : atp_matches_<year>.csv with serve stats, and "
+        "atp_players.csv\n\n"
+        "  The rebuild resolves every name against the archive and starts "
+        "where its\n  stats stop; without it every player would get a new id.  "
+        "Set TENNIS_DATA\n  to the archive's atp/ folder (load.py reads the "
+        "same variable); the manual\n  files and the raw-row ledger then live "
+        "two folders above it.")
+
 
 COLUMNS = ("tourney_id,tourney_name,surface,draw_size,tourney_level,"
            "tourney_date,match_num,winner_id,winner_seed,winner_entry,"
@@ -75,6 +108,30 @@ def level_of(t):
 
 
 MAIN_ROUNDS = {"R128", "R64", "R32", "R16", "QF", "SF", "F", "RR", "BR"}
+QUAL_ROUNDS = {"Q1", "Q2", "Q3", "Q4"}
+CH_MARK = re.compile(r"\bCH\b")
+
+
+def is_futures(t):
+    """ITF Futures: named M15/M25/M15+H on the pages."""
+    return bool(re.match(r"^[MW]\d{2}\b", t.strip())) or \
+        "ITF" in t or "Futures" in t
+
+
+def is_challenger(t):
+    """A Challenger event: the page's name carries a CH suffix ("Lyon CH",
+    "San Diego 2 CH").
+
+    Matched as a whole word.  Until 2026-12-12 the test was the substring
+    " CH", which also matched "ESP vs CHI" and "NOR vs CHN", so every Davis
+    Cup tie against Chile or China was dropped as a Challenger (six
+    September 2026 rubbers).  A Davis Cup tie is never a Challenger, whatever
+    its country codes.
+    """
+    t = t.strip()
+    if t.startswith("Davis Cup"):
+        return False
+    return bool(CH_MARK.search(t)) or "Challenger" in t
 
 
 def is_main_tour(t):
@@ -82,12 +139,31 @@ def is_main_tour(t):
 
     Futures are named M15/M25/M15+H; challengers carry a CH suffix.  The
     archive's atp_matches files contain neither, so admitting them here would
-    change what the tour average even means.
+    change what the tour average even means.  (Challengers and tour-level
+    qualifying go to the separate supplement instead: qc_level.)
     """
-    if re.match(r"^[MW]\d{2}\b", t.strip()):
+    if is_futures(t) or is_challenger(t):
         return False
-    bad = (" CH", "Challenger", "ITF", "Futures", "Qualifying")
-    return not any(b in t for b in bad)
+    return "Qualifying" not in t
+
+
+def qc_level(t, rnd):
+    """(tourney_level, best_of) of a qualifying or Challenger row, else None.
+
+    Selected POSITIVELY -- a Challenger match (its qualifying included), or a
+    qualifying round at a tour event -- never as "not main tour", which would
+    also take Davis Cup ties, futures and anything the main filter happens to
+    reject.  The levels are the archive's own: C for a Challenger, the
+    event's level (A, M, G) for tour qualifying, every one best of three.
+    """
+    if is_futures(t) or t.strip().startswith("Davis Cup"):
+        return None
+    if is_challenger(t):
+        return ("C", 3) if rnd in MAIN_ROUNDS | QUAL_ROUNDS else None
+    if rnd in QUAL_ROUNDS and is_main_tour(t):
+        lev = level_of(t)[0]
+        return (lev, 3) if lev in ("A", "M", "G") else None
+    return None
 
 
 def minutes_of(t):
@@ -120,6 +196,21 @@ def prefix_of(n):
     if tag.isdigit():
         return tag, ""
     return "", ("Alt" if tag.lower() == "alt" else tag.upper())
+
+
+CTY = re.compile(r"\[([A-Z]{3})\]\s*$")
+
+
+def cty_of(res):
+    """The country code a page prints after its OPPONENT's name ("Nikola
+    Slavic [SWE] d. Dahlin"), or "".  The page's own player has none."""
+    if " d. " not in (res or ""):
+        return ""
+    for side in res.split(" d. ", 1):
+        m = CTY.search(side.strip())
+        if m:
+            return m.group(1)
+    return ""
 
 
 def split_result(res):
@@ -179,6 +270,61 @@ def fold(n):
     return re.sub(r"[^a-z0-9]", "", n.lower())
 
 
+def load_players(path=None):
+    """folded name -> {id: spelling} from the archive's player file.
+
+    atp_players.csv lists every player the ATP ever gave an id, match or no
+    match -- juniors and futures players included -- so a player new to the
+    match files is usually there already.  Until 2026-12-12 the resolver read
+    match files only, and a page player missing from them was minted even
+    when this file had their real id: four Davis Cup players (Fu Wang Choi
+    214379, Omar Kandil 214191, ...), and 58 of the 72 qualifying and
+    Challenger players the supplement would have minted.
+    """
+    path = path or os.path.join(SACK, "atp_players.csv")
+    out = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, newline="", encoding="utf-8") as fh:
+        for r in csv.DictReader(fh):
+            n = " ".join(f"{r['name_first']} {r['name_last']}".split())
+            if n and r["player_id"]:
+                out.setdefault(fold(n), {})[r["player_id"]] = n
+    return out
+
+
+def last_active():
+    """id -> the newest date it appears anywhere in the archive since 2015:
+    matches of every level, futures included, and the rankings.
+
+    atp_players.csv carries no activity, so when one folded name has several
+    ids (two Jakub Vrbas, 149107 last seen 2023 and 213551 ranked in 2026)
+    this is what picks the one still playing.  Built only when a name is
+    ambiguous: it reads about 60 MB.
+    """
+    act = {}
+
+    def see(i, d):
+        if i and d > act.get(i, ""):
+            act[i] = d
+    for p in glob.glob(os.path.join(SACK, "atp_matches_*.csv")):
+        y = re.search(r"_(\d{4})\.csv$", p)
+        if not y or int(y.group(1)) < 2015 or "doubles" in p:
+            continue
+        with open(p, newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                d = r.get("tourney_date") or ""
+                see(r.get("winner_id"), d)
+                see(r.get("loser_id"), d)
+    for p in glob.glob(os.path.join(SACK, "atp_rankings_*.csv")):
+        if not re.search(r"_(20s|current)\.csv$", p):
+            continue
+        with open(p, newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                see(r.get("player"), r.get("ranking_date") or "")
+    return act
+
+
 def mint_id(name):
     """A synthetic id for a player the archive has never seen: a hash of
     the folded name, so the same person gets the same id in every build.
@@ -198,13 +344,22 @@ def mint_id(name):
 class Names:
     """Every printed name -> (the archive's spelling, its id).  The one
     place a reconstructed row's player identity comes from, used for new
-    rows and to re-key the rows kept from the previous file."""
+    rows and to re-key the rows kept from the previous file.
 
-    def __init__(self, ids=None, seed=()):
+    In order: the exact name in the match files, a unique folded match in
+    them, then the archive's player file (load_players), and only then a
+    minted id.  Where one folded name has several ids, the one active most
+    recently wins; a tie mints.  `ids=` (a test's own table) skips the
+    player file unless `players=` is given too."""
+
+    def __init__(self, ids=None, seed=(), players=None):
+        self.players = (players if players is not None else
+                        load_players() if ids is None else {})
         self.ids = load_sackmann() if ids is None else ids
         self._fold = {}
         for n, i in self.ids.items():
             self._fold.setdefault(fold(n), {})[i] = n
+        self._act = None                     # last_active(), when needed
         # one spelling per minted player: the id is a hash of the FOLDED
         # name, so two spellings would share an id and the id gate would
         # refuse the file.  Seeded with the names already on disk, so the
@@ -212,6 +367,13 @@ class Names:
         self._minted = {}
         for n in seed:
             self.canon(n)
+
+    def candidates(self, name):
+        """id -> spelling of every archive id this name could be."""
+        k = fold(" ".join((name or "").split()))
+        out = dict(self.players.get(k, {}))
+        out.update(self._fold.get(k, {}))    # the match files' spelling wins
+        return out
 
     def canon(self, name):
         name = " ".join((name or "").split())   # "Joaquin  Aguilar Cardozo "
@@ -221,8 +383,25 @@ class Names:
         if hit and len(hit) == 1:
             (i, n), = hit.items()
             return n, i
+        cand = self.candidates(name)
+        if len(cand) == 1:
+            (i, n), = cand.items()
+            return n, i
+        if cand:
+            if self._act is None:
+                self._act = last_active()
+            ranked = sorted(cand, key=lambda i: self._act.get(i, ""),
+                            reverse=True)
+            top = self._act.get(ranked[0], "")
+            if top and top > self._act.get(ranked[1], ""):
+                return cand[ranked[0]], ranked[0]
         name = self._minted.setdefault(fold(name), name)
         return name, mint_id(name)
+
+
+def is_minted(i):
+    """A synthetic id (mint_id), not one the archive issued."""
+    return len(i or "") == 7 and i.startswith("9")
 
 
 def key_to_name(ids):
@@ -230,31 +409,69 @@ def key_to_name(ids):
     return {re.sub(r"[^A-Za-z0-9]", "", n): n for n in ids}
 
 
-def observed_names():
+def observed_names(rows=None):
     """TA url key -> full display name, learned from opponents' pages.
 
     A page prints its own player as a bare surname but prints opponents in
     full, so every player's full name is recoverable from somebody else's
     page.  Without this a player missing from the archive appears as both
     "Hewitt" and "Cruz Hewitt" and their matches split into two halves that
-    never join.
+    never join.  `rows` (the raw-row ledger's) replaces the cached pages.
     """
+    if rows is None:
+        rows = (row for f in glob.glob(os.path.join(FRAGS, "*.js"))
+                for row in parse(f))
     seen = {}
-    for f in glob.glob(os.path.join(FRAGS, "*.js")):
-        for row in parse(f):
-            k = row["opp_key"]
-            if not k or k in seen:
-                continue
-            sp = split_result(row["result"])
-            if sp:
-                seen[k] = sp[1] if sp[2] else sp[0]
+    for row in rows:
+        k = row["opp_key"]
+        if not k or k in seen:
+            continue
+        sp = split_result(row["result"])
+        if sp:
+            seen[k] = sp[1] if sp[2] else sp[0]
     return seen
 
 
+def observed_iocs(rows, names):
+    """Archive spelling of a player's name -> nationality, from the [CTY]
+    tag every page prints after each opponent.
+
+    The feed has no country column, and until 2026-12-12 clean() stripped
+    the tag and nothing read it, so every player new since the archive froze
+    had no country anywhere and the home curve skipped him (34 players, 23
+    of their 54 slots at home).  A player's own page prints him bare, so his
+    country comes from other pages, the same way observed_names learns his
+    full name.  The newest row wins, for a player who changes federation.
+    `rows` are page rows (parse_frag) or the ledger's.
+    """
+    rows = list(rows)
+    k2n = key_to_name(names.ids)                 # archive spelling wins
+    for k, n in observed_names(rows).items():    # then what other pages print
+        k2n.setdefault(k, n)
+    seen = {}
+    for row in rows:
+        tag = cty_of(row["result"])
+        sp = split_result(row["result"]) if tag else None
+        if not sp:
+            continue
+        opp = k2n.get(row["opp_key"]) or (sp[1] if sp[2] else sp[0])
+        name = names.canon(opp)[0]
+        d = row.get("day") or ta_date(row["date"])
+        if d >= seen.get(name, ("",))[0]:
+            seen[name] = (d, tag)
+    return {n: t for n, (_d, t) in seen.items()}
+
+
+def page_rows():
+    """Every row of every cached page (tools/ta/frags), parsed."""
+    return [row for f in sorted(glob.glob(os.path.join(FRAGS, "*.js")))
+            for row in parse(f)]
+
+
 def previous_names(path=None):
-    """Every player name in the reconstruction already on disk."""
-    path = path or os.path.join(os.path.dirname(os.path.dirname(S)), "data",
-                                "manual_matches.csv")
+    """Every player name in the reconstruction already on disk (load.MANUAL
+    unless a path is given)."""
+    path = path or MANUAL
     if not os.path.exists(path):
         return []
     with open(path, newline="", encoding="utf-8") as fh:
@@ -263,6 +480,7 @@ def previous_names(path=None):
 
 
 def main():
+    require_archive()
     names = Names(seed=previous_names())
     ids = names.ids
     k2n = key_to_name(ids)                       # archive spelling wins
@@ -304,6 +522,55 @@ def main():
     ids = {n: names.canon(n)[1] for n in everyone}
     return sides, ids, dict(unknown=unknown_key, upcoming=upcoming,
                             prelim=prelim, nonmain=nonmain, names=names)
+
+
+def qc_sides(rows, names, cut=None):
+    """main(), for the qualifying/Challenger supplement, from the raw-row
+    ledger (tools/ta/ledger.py) rather than today's pages.
+
+    The same two-sided reconstruction, but the rows are chosen by qc_level
+    and a match is keyed WITHOUT its event name: the ledger keeps rows from
+    pages fetched months apart, and the site renames events in between
+    ("Shanghai" became "Shanghai Masters"), so one match can sit on its two
+    players' pages under two names.  Where a player's page shows a match
+    twice, the newest page's version wins.  Returns (sides, ids, counts);
+    each side carries the row's own tourney name and level.
+    """
+    cut = cut or require_archive()
+    k2n = key_to_name(names.ids)                 # archive spelling wins
+    for k, n in observed_names(rows).items():    # then what other pages print
+        k2n.setdefault(k, n)
+    sides, n = {}, dict(prelim=0, other=0, upcoming=0)
+    for row in rows:
+        d = row["day"]
+        if d <= cut:
+            n["prelim"] += 1
+            continue
+        lev = qc_level(row["tourney"], row["round"])
+        if lev is None:
+            n["other"] += 1
+            continue
+        sp = split_result_full(row["result"])
+        if not sp or not row["score"].strip():
+            n["upcoming"] += 1
+            continue
+        wtxt, ltxt, owner_won, wpre, lpre = sp
+        opp = k2n.get(row["opp_key"]) or clean(ltxt if owner_won else wtxt)
+        me = k2n.get(row["owner"]) or clean(wtxt if owner_won else ltxt)
+        opp, me = names.canon(opp)[0], names.canon(me)[0]
+        mkey = (d, row["round"], frozenset((me, opp)))
+        old = sides.get(mkey, {}).get(me)
+        if old and old["row"]["last_seen"] > row["last_seen"]:
+            continue
+        mine, theirs = (wpre, lpre) if owner_won else (lpre, wpre)
+        sides.setdefault(mkey, {})[me] = {
+            "row": row, "won": owner_won, "opp": opp, "level": lev,
+            "seed": mine[0], "entry": mine[1],
+            "opp_seed": theirs[0], "opp_entry": theirs[1]}
+    everyone = {p for v in sides.values() for p in v}
+    everyone |= {s["opp"] for v in sides.values() for s in v.values()}
+    ids = {p: names.canon(p)[1] for p in everyone}
+    return sides, ids, n
 
 
 if __name__ == "__main__":

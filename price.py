@@ -30,7 +30,8 @@ from collections import defaultdict
 
 import players
 from fastmatch import win_prob
-from load import load, tour_avg, data_asof
+from load import (load, tour_avg, data_asof, supplement_lag,
+                  SUPPLEMENT_LAG_DAYS)
 from ratings import fit_iterative, TOUR_AVG
 from fit import to_day, name_map
 
@@ -1557,6 +1558,45 @@ def staleness(book):
     return (end, gap) if gap > 21 else None
 
 
+_SUPP_LAG = []          # cached like _DATA_END
+
+
+def supplement_staleness(book):
+    """(the date the qualifying/Challenger supplement stops, days short of
+    this price) when it stops more than SUPPLEMENT_LAG_DAYS before both this
+    price's date and the end of the main results, else None -- so a date the
+    supplement covers is never flagged.  (None, None): no supplement at all.
+
+    staleness() reads the main results only, and the supplement stopped
+    unseen from 2026-06-01 to 2026-12-12, every thin player rated on a
+    frozen half-year of Challengers (replayed a year earlier, six to ten
+    months of it cost 0.005-0.02 nats).
+    """
+    if not _FP.get("qc_supplement", True):
+        return None
+    if not _SUPP_LAG:
+        _SUPP_LAG.append(supplement_lag())
+    lag = _SUPP_LAG[0]
+    if not lag:
+        return None
+    supp, main, _gap = lag
+    if not supp:
+        return None, None
+    upto = min(asof_date(book), dt.date.fromisoformat(main))
+    short = (upto - dt.date.fromisoformat(supp)).days
+    return (supp, short) if short > SUPPLEMENT_LAG_DAYS else None
+
+
+def supplement_line(sq):
+    """supplement_staleness's warning, as one line."""
+    if sq[0] is None:
+        return ("no qualifying/Challenger results on disk -- thin players "
+                "are rated on main-draw matches alone")
+    return (f"qualifying/Challenger results end {sq[0]}, {sq[1]} days before "
+            f"the rest of the data -- thin players' recent matches are "
+            f"missing (python3 update.py)")
+
+
 # The weekly refresh is a commitment (rule 30): the headline assumes the
 # shipped ratings are never more than a week old.  Three days of slack for
 # the feed's lag before a price says so.
@@ -1723,6 +1763,9 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
     if st:
         p_(f"  ! newest match in the data is {st[0]} -- {st[1]} days of "
            f"results are missing")
+    sq = supplement_staleness(book)
+    if sq:
+        p_("  ! " + supplement_line(sq))
     age = ratings_age(book)
     if age:
         p_(f"  ! ratings are as of {asof_date(book)}, {age} days ago -- "
@@ -2033,6 +2076,9 @@ def prompt(book, surface=None, best_of=3, date=None, at=None, rnd=None):
     if st:
         print(f"  ! data stops {st[0]}; a price for today is {st[1]} days "
               f"stale")
+    sq = supplement_staleness(book)
+    if sq:
+        print("  ! " + supplement_line(sq))
     print("  Type two players, e.g.  Sinner vs Alcaraz clay bo5")
     print("  ?  help    q  quit")
 

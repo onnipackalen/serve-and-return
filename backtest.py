@@ -237,8 +237,11 @@ def _supplement(recs, supplement):
         from load import qc_records
         d0 = dt.date(2000, 1, 1)
         y0 = (d0 + dt.timedelta(days=recs[0][0])).year
-        y1 = (d0 + dt.timedelta(days=recs[-1][0])).year
-        return qc_records(y0, y1, k=_FP.get("qc_level_k", 1.0))
+        # to the newest season on disk, not the last main-tour record's, as
+        # weights.build reads it: the supplement can run ahead of the main
+        # feed (a January Challenger before the first tour event), and the
+        # window is cut at t - 1 inside derive() either way
+        return qc_records(y0, None, k=_FP.get("qc_level_k", 1.0))
     return supplement or []
 
 

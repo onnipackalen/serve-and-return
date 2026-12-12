@@ -90,6 +90,10 @@ async function loadMeta() {
   let html = bits.join('  ·  ');
   if (m.stale_days > 21)
     html += `  ·  <span class="warn">data ends ${m.data_end}, ${m.stale_days}d behind</span>`;
+  if (m.supplement_stale)
+    html += `  ·  <span class="warn">${m.supplement_stale.end
+      ? `qual/Challenger results end ${m.supplement_stale.end}, ${m.supplement_stale.days}d behind`
+      : 'no qual/Challenger results'}</span>`;
   if (m.ratings_age_days)
     html += `  ·  <span class="warn">ratings ${m.ratings_age_days} days old</span>`;
   if (!m.calibration || Math.abs(m.calibration - 1) < 1e-9)
@@ -674,6 +678,10 @@ function priceHTML(r) {
   if (r.stale) flags.push(STATIC
     ? `<div class="flag">The newest match in this copy's data is ${r.stale.end}, ${r.stale.days} days before its ratings: those days' results are not in this price.</div>`
     : `<div class="flag">The newest match in the data is ${r.stale.end} — ${r.stale.days} days of results are missing. Run <code>python3 update.py</code>.</div>`);
+  // the static copy has no update.py to run: it says what the price lacks
+  if (r.supplement_stale) flags.push(`<div class="flag">${r.supplement_stale.end
+    ? `Qualifying and Challenger results end ${r.supplement_stale.end}, ${r.supplement_stale.days} days before the rest of the data: a player who plays mostly below the main tour is rated without his recent matches.`
+    : 'No qualifying or Challenger results are on disk: a player who plays mostly below the main tour is rated on his main-draw matches alone.'}${STATIC ? '' : ' Run <code>python3 update.py</code>.'}</div>`);
   if (r.ratings_age) flags.push(STATIC
     ? `<div class="flag">This copy's ratings were built on ${r.ratings_age.asof}, ${r.ratings_age.days} days ago: matches played since are not in this price.</div>`
     : `<div class="flag">The ratings are as of ${r.ratings_age.asof}, ${r.ratings_age.days} days ago: matches played since are not in this price. The weekly refresh is overdue (<code>python3 update.py</code>, then <code>sh tools/refit_chain.sh</code>).</div>`);

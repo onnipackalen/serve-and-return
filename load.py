@@ -1,7 +1,8 @@
 """
 M1 -- load Sackmann ATP match data and compute serve/return ability.
 
-Gate:  python3 load.py       tour average serve must land near 0.645.
+Gate:  python3 load.py       tour average serve must land near 0.645, and the
+                             nationality, age and one-id-per-event checks pass.
 
 Two things this file is careful about, both flagged in docs/notebook.md:
 
@@ -23,16 +24,56 @@ import datetime as dt
 import json
 import glob
 import os
+import re
 import sys
 from collections import defaultdict
 
 # Anchored to this file, not to the working directory. A relative path meant
 # that running from anywhere but the repo root silently loaded ZERO matches and
 # still produced a price -- a wrong number with no error attached.
-# TENNIS_DATA overrides it for a checkout kept elsewhere.
-DATA_DIR = os.environ.get("TENNIS_DATA") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "data", "sackmann", "atp")
-INCOMPLETE = ("RET", "W/O", "DEF", "WEA", "ABN", "Walkover", "Default", "UNK")
+# TENNIS_DATA overrides it for a checkout kept elsewhere, and every other data
+# path follows it: MANUAL and MANUAL_QC below, and the tennisabstract rebuild
+# (tools/ta), the raw-row ledger and update.py all take theirs from here.
+# Until 2026-12-12 only load() followed it, so with the archive elsewhere a
+# refresh minted an id for every player, wrote a file load() never read, and
+# load() silently ended at 2026-05-25.  Normalised, so a trailing slash cannot
+# move the manual files.
+DATA_DIR = os.path.abspath(os.path.normpath(
+    os.environ.get("TENNIS_DATA") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "data", "sackmann", "atp")))
+
+# How a score says the match was not played to a finish.  Matched as WORDS of
+# the score in any case, so every spelling the sources use counts: the
+# archive's RET, W/O, DEF, "Def.", Default, ABD, ABN, "Played and abandoned",
+# "Played and unfinished", UNK, UNP, "Ret'd", RE, and tennisabstract's "Def."
+# and ABD.  Until 2026-12-12 this was a case-sensitive substring test of
+# ("RET", "W/O", "DEF", "WEA", "ABN", "Walkover", "Default", "UNK"), which
+# loaded 66 such rows as completed matches: ABD 25, "Def." 22, "Played and
+# unfinished" 9, "Played and abandoned" 7, UNP, RE and "Ret'd" once each.
+INCOMPLETE = ("RET", "RE", "RTD", "W/O", "WALKOVER", "DEF", "WEA", "ABN",
+              "ABD", "ABANDONED", "UNFINISHED", "UNK", "UNP")
+_MARK = re.compile(r"[A-Za-z/']+")
+
+
+def incomplete(score):
+    """True when a score carries any INCOMPLETE marker (a retirement, a
+    walkover or default, an abandoned or unfinished match), in any case.
+    The one test load, features and tools/totals.py share."""
+    for tok in _MARK.findall(score or ""):
+        t = tok.upper().replace("'", "")
+        if t in INCOMPLETE or t.startswith(("RET", "DEF")):
+            return True
+    return False
+
+
+_SET = re.compile(r"^(\d+)-(\d+)")
+
+
+def sets_won(score):
+    """Sets the winner took: "7-6(5)" counts, a "[10-8]" match tie-break
+    does not."""
+    return sum(1 for tok in (score or "").split()
+               if (m := _SET.match(tok)) and int(m.group(1)) > int(m.group(2)))
 
 
 def _i(s):
@@ -92,13 +133,22 @@ class Match:
         self.tourney_date = r["tourney_date"]      # TOURNAMENT START, not match date
         self.rnd = r["round"]
         self.best_of = _i(r["best_of"])
+        # Davis Cup singles were best of five until 2018, and the archive
+        # codes 81 of those rubbers best of three (77 of them 2016-18) though
+        # the winner took three sets, which best of three cannot have: priced
+        # as best of three, the favourite got too little.  Davis Cup only --
+        # the other such rows are qualifying (no price reads its best_of),
+        # the NextGen Finals' short sets, and 68 rows from before 2004.
+        if (self.level == "D" and self.best_of == 3
+                and sets_won(r["score"]) >= 3):
+            self.best_of = 5
         # draw size separates "R32" the OPENING round of a 32-draw from
         # "R32" the third match of a 128-draw -- the same label, two
         # completely different situations
         self.draw_size = _i(r.get("draw_size"))
         self.minutes = _i(r["minutes"])
         self.score = r["score"] or ""
-        self.completed = not any(t in self.score for t in INCOMPLETE) and bool(self.score)
+        self.completed = bool(self.score) and not incomplete(self.score)
         self.w_id, self.l_id = r["winner_id"], r["loser_id"]
         # nationality, for the home-advantage term.  Blank in a few thousand
         # older rows; None rather than "" so a missing country can never
@@ -151,6 +201,71 @@ class Match:
 # next refresh.  update.py and the docstring above always meant this path.
 MANUAL = os.path.join(
     os.path.dirname(os.path.dirname(DATA_DIR)) or ".", "manual_matches.csv")
+# the same for the qualifying/Challenger files, whose archive copy stops at
+# 2026-06-01: tools/ta/refresh.py writes it, load(qual_chall=True) merges it
+MANUAL_QC = os.path.join(os.path.dirname(MANUAL), "manual_qual_chall.csv")
+# every row a tennisabstract page has shown (tools/ta/ledger.py), beside them
+LEDGER = os.path.join(os.path.dirname(MANUAL), "ta_raw_rows.csv")
+# how far the supplement may trail the main results before a price and
+# update.py's VERIFY say so (supplement_lag)
+SUPPLEMENT_LAG_DAYS = 14
+# where those three live when TENNIS_DATA is not set
+REPO_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+
+def stranded():
+    """[(file name, copy in the repository's data/, path it is read and
+    written at)] for each of the three files that are merged into, never
+    regenerated (rule 34) -- MANUAL, MANUAL_QC and LEDGER -- missing where
+    TENNIS_DATA puts them, two folders above the archive, while the
+    repository's data/ still has it.  Empty when TENNIS_DATA is not set.
+
+    Move the archive and not these, and nothing failed: load() read no
+    manual file, and a refresh found no previous file and no ledger, so it
+    started all three over from the cached pages -- every row kept from
+    earlier builds lost (1,425 main-tour rows became 1,168 in a test).
+    tools/ta/refresh.py, emit.py and ledger.py now refuse, update.py's
+    VERIFY fails, and load() warns."""
+    here = os.path.dirname(MANUAL)
+    if os.path.realpath(here) == os.path.realpath(REPO_DATA):
+        return []
+    out = []
+    for path in (MANUAL, MANUAL_QC, LEDGER):
+        old = os.path.join(REPO_DATA, os.path.basename(path))
+        if not os.path.exists(path) and os.path.exists(old):
+            out.append((os.path.basename(path), old, path))
+    return out
+
+
+def stranded_message(what, fresh="pass --fresh"):
+    """Why `what` refuses to run while stranded() is not empty, and what to
+    do; "" when it is empty.  `fresh` says how to start empty instead."""
+    left = stranded()
+    if not left:
+        return ""
+    return (
+        f"{what}: TENNIS_DATA moved the archive, but not these files, which "
+        "are kept and\nmerged into, never rebuilt -- run now, it would start "
+        "them over from the\ncached pages and lose every row kept so far:\n"
+        + "".join(f"  {f:<22} is at    {old}\n  {'':<22} belongs at {new}\n"
+                  for f, old, new in left)
+        + "Move them beside the archive (two folders above TENNIS_DATA):\n"
+        f"  mv {' '.join(old for _f, old, _n in left)} "
+        f"{os.path.dirname(MANUAL)}/\n"
+        f"or {fresh} to start them empty on purpose.")
+
+
+_WARNED = set()
+
+
+def _warn_stranded(path):
+    """One line on stderr, once per file, when load() has no manual file
+    because TENNIS_DATA moved the archive and the file stayed behind."""
+    for _f, old, new in stranded():
+        if new == path and new not in _WARNED:
+            _WARNED.add(new)
+            print(f"warning: {old} is not read -- with TENNIS_DATA set it "
+                  f"belongs at {new} (move it there)", file=sys.stderr)
 
 
 class NoData(SystemExit):
@@ -177,7 +292,10 @@ def require_data(what="this command"):
         f"  expected  : atp_matches_<year>.csv, one per season\n\n"
         "  This repository does not ship tennis data and cannot -- see NOTICE.\n"
         "  Put Jeff Sackmann's ATP match CSVs at the path above, then re-run.\n"
-        "  Set TENNIS_DATA to point somewhere else.")
+        "  Set TENNIS_DATA to point somewhere else (the archive's atp/ folder).\n"
+        "  The manual files and the raw-row ledger (manual_matches.csv,\n"
+        "  manual_qual_chall.csv, ta_raw_rows.csv) then live two folders above\n"
+        "  it, in dirname(dirname(TENNIS_DATA)): move them there too.")
 
 
 def latest_year():
@@ -192,13 +310,117 @@ def latest_year():
     """
     years = [int(os.path.basename(p)[12:16]) for p in glob.glob(
         os.path.join(DATA_DIR, "atp_matches_[0-9][0-9][0-9][0-9].csv"))]
-    if os.path.exists(MANUAL):
-        with open(MANUAL, newline="", encoding="utf-8") as fh:
+    for path in (MANUAL, MANUAL_QC):
+        if not os.path.exists(path):
+            continue
+        with open(path, newline="", encoding="utf-8") as fh:
             for r in csv.DictReader(fh):
                 y = (r.get("tourney_date") or "")[:4]
                 if y.isdigit():
                     years.append(int(y))
     return max(years) if years else dt.date.today().year
+
+
+# What a reconstructed row with serve stats brings to the archive's stat-less
+# row of the same match: its counts, and the columns the archive row leaves
+# blank -- never the event's id, name, date, level, round, draw or entry.
+_STATS = ("has_stats", "w_svpt", "w_won", "l_svpt", "l_won",
+          "w_1in", "w_1won", "w_2won", "l_1in", "l_1won", "l_2won",
+          "w_bps", "w_bpf", "l_bps", "l_bpf")
+_IF_BLANK = ("minutes", "w_ioc", "l_ioc", "w_age", "l_age",
+             "w_rank", "l_rank", "w_hand", "l_hand")
+
+
+def _upgrade(arch, m):
+    """Copy a manual row's serve stats onto the archive's row of the same
+    match, in place.
+
+    Until 2026-12-12 the manual row replaced the archive row whole, its id
+    included, so Roland Garros 2026 loaded as 125 rows under the archive's
+    2026-520 and the 2 upgraded ones under the reconstruction's own id: two
+    events to features.build and the walk (rule 19 -- the live path keys
+    events by name), and the two players' earlier rounds counted as a
+    previous event."""
+    for a in _STATS:
+        setattr(arch, a, getattr(m, a))
+    for a in _IF_BLANK:
+        if getattr(arch, a) is None:
+            setattr(arch, a, getattr(m, a))
+
+
+def _event_of(m):
+    """(start date, event_key, Challenger?): one event, as the live path
+    finds "matches at this event" (features.event_key)."""
+    from features import event_key
+    return m.tourney_date, event_key(m.tname), m.level == "C"
+
+
+def _archive_events(rows, dates):
+    """_event_of -> (tid, name) of the archive's events on these dates."""
+    out = {}
+    for m in rows:
+        if m.tourney_date in dates:
+            out.setdefault(_event_of(m), (m.tid, m.tname))
+    return out
+
+
+def _archive_main(dates):
+    """The archive's main-tour rows of events that start on these dates."""
+    out = []
+    for year in sorted({int(d[:4]) for d in dates}):
+        path = os.path.join(DATA_DIR, "atp_matches_%d.csv" % year)
+        if not os.path.exists(path):
+            continue
+        with open(path, newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                if r.get("tourney_date") in dates:
+                    try:
+                        out.append(Match(r))
+                    except (KeyError, TypeError):
+                        pass
+    return out
+
+
+def _ord(d):
+    return dt.date(int(d[:4]), int(d[4:6]), int(d[6:8])).toordinal()
+
+
+def _rubber(m):
+    """A Davis Cup rubber without its date or round: the two players and
+    the score (a trailing RET that emit.py added left out)."""
+    return m.w_id, m.l_id, re.sub(r"\s+RET$", "", m.score.strip())
+
+
+def _archive_rubbers(rows, add):
+    """_rubber -> [(day, index)] of the archive's Davis Cup rows within two
+    weeks of a manual one.
+
+    The archive dates each Davis Cup tie by its own day and names it by its
+    round ("Davis Cup Finals QF: ITA vs AUT", 2025-11-19); tennisabstract
+    printed the whole 2026 Finals week as one "Davis Cup Finals" on
+    2026-11-24.  Once the mirror reaches that week, the start-date key would
+    miss most of those rubbers and load each twice.  Two players meet once
+    in a tie, so within two weeks the players and the score are the match;
+    outside Davis Cup the same pair and score do recur within two weeks
+    (Fils d. Jodar 7-6(5) 6-3 at Washington and Canada 2026)."""
+    days = [_ord(m.tourney_date) for m in add if m.level == "D"]
+    out = defaultdict(list)
+    if not days:
+        return out
+    lo, hi = min(days) - 14, max(days) + 14
+    for i, m in enumerate(rows):
+        if m.level == "D" and lo <= _ord(m.tourney_date) <= hi:
+            out[_rubber(m)].append((_ord(m.tourney_date), i))
+    return out
+
+
+def _same_rubber(rubbers, m):
+    """Index of the archive's row of this manual Davis Cup rubber, or None."""
+    if m.level != "D":
+        return None
+    d = _ord(m.tourney_date)
+    return next((i for day, i in rubbers.get(_rubber(m), ())
+                 if abs(day - d) <= 14), None)
 
 
 def load(y0=1968, y1=None, qual_chall=False, manual=True):
@@ -209,8 +431,18 @@ def load(y0=1968, y1=None, qual_chall=False, manual=True):
     deliberate cut.
 
     Also merges data/manual_matches.csv if present -- same 49-column schema,
-    for results newer than the mirror's last snapshot.  Blank stat columns
-    are fine; such rows load but do not contribute to ratings.
+    for results newer than the mirror's last snapshot -- and, with
+    qual_chall=True, data/manual_qual_chall.csv the same way.  Blank stat
+    columns are fine; such rows load but do not contribute to ratings.
+
+    A manual row of a match the archive already holds (same start date,
+    players and round; a Davis Cup rubber by its players and score within
+    two weeks, _archive_rubbers) only lends the archive row its serve
+    stats, when the archive row has none (_upgrade); the archive's id, name
+    and date stay.  A manual row at an event the archive holds (same start
+    date and features.event_key) takes the archive's id and name -- for
+    tour qualifying, an event the archive's main-tour file holds too.  So
+    one event is one tourney_id, which `python3 load.py` gates.
     """
     if y1 is None:
         y1 = latest_year()
@@ -227,7 +459,10 @@ def load(y0=1968, y1=None, qual_chall=False, manual=True):
                 except (KeyError, TypeError):
                     bad += 1
 
-    if manual and not qual_chall and os.path.exists(MANUAL):
+    extra = MANUAL_QC if qual_chall else MANUAL
+    if manual and not os.path.exists(extra):
+        _warn_stranded(extra)
+    if manual and os.path.exists(extra):
         # The manual file may OVERLAP the archive rather than only extend it.
         # A mirror snapshotted mid-tournament leaves that event in the archive
         # as results with every stat column blank, and the scrape then
@@ -235,21 +470,41 @@ def load(y0=1968, y1=None, qual_chall=False, manual=True):
         # Roland Garros 2026 twice; keying the merge lets the better row win.
         seen = {(m.tourney_date, m.w_id, m.l_id, m.rnd): i
                 for i, m in enumerate(out)}
-        for r in csv.DictReader(open(MANUAL, newline="", encoding="utf-8")):
-            try:
-                m = Match(r)
-            except (KeyError, TypeError):
-                bad += 1
-                continue
-            if not (str(y0) <= m.tourney_date[:4] <= str(y1)):
-                continue
+        add = []
+        with open(extra, newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                try:
+                    m = Match(r)
+                except (KeyError, TypeError):
+                    bad += 1
+                    continue
+                if str(y0) <= m.tourney_date[:4] <= str(y1):
+                    add.append(m)
+        events = _archive_events(out, {m.tourney_date for m in add})
+        if qual_chall:
+            # tour qualifying shares its event's id, and the archive can
+            # hold an event's draw without its qualifying: Roland Garros
+            # 2026 is 2026-520 in the main-tour file, and the
+            # qualifying/Challenger file stops before it
+            tour = {m.tourney_date for m in add if m.level != "C"}
+            for k, v in _archive_events(_archive_main(tour), tour).items():
+                events.setdefault(k, v)
+        rubbers = _archive_rubbers(out, add)
+        for m in add:
             key = (m.tourney_date, m.w_id, m.l_id, m.rnd)
             j = seen.get(key)
             if j is None:
+                j = _same_rubber(rubbers, m)
+            if j is None:
+                # a match the archive lacks, at an event it holds: the
+                # archive's id and name, so the event stays one event
+                e = events.get(_event_of(m))
+                if e is not None:
+                    m.tid, m.tname = e
                 seen[key] = len(out)
                 out.append(m)
             elif m.has_stats and not out[j].has_stats:
-                out[j] = m                      # the row that carries stats wins
+                _upgrade(out[j], m)             # the row's stats win, not its id
     fill_iocs(out)
     fill_ages(out)
     return out, bad
@@ -391,6 +646,19 @@ def fill_ages(matches):
 # level fully onto the main-draw baseline.
 LEVEL_SERVE = {"C": 0.6109, "A": 0.6243, "G": 0.6242, "M": 0.6242}
 MAIN_SERVE = 0.6374
+QUAL_ROUNDS = ("Q1", "Q2", "Q3", "Q4")
+
+
+def qual_day(m):
+    """The day a supplement row is fitted at: tourney_date, except tour
+    qualifying, which is played before its main draw and so counts from the
+    day before the event's start -- the last day of the rating a price at
+    that event reads (qc_records).  Every price that reads it is for a match
+    played on or after the start, so this leaks nothing (at most a same-day
+    overlap where a last qualifying round shares the draw's first day)."""
+    from fit import to_day
+    t = to_day(m.tourney_date)
+    return t - 1 if m.level != "C" and m.rnd in QUAL_ROUNDS else t
 
 
 def qc_records(y0, y1=None, k=1.0):
@@ -412,6 +680,15 @@ def qc_records(y0, y1=None, k=1.0):
     The level shift k*(main - level) is applied to the points won, split
     across first and second serve in proportion to the points each was
     played on, so the three stages still sum to the single number.
+
+    Tour-level qualifying (level A, M or G, rounds Q1-Q4) is dated the day
+    BEFORE its event's start (qual_day).  The archive and the tennisabstract
+    pages both date it at the main draw's start, but it is played before
+    the draw, and every rating that prices a draw stops the day before its
+    start -- the harness's block at t-1, a live price's Book.before(start)
+    -- so a qualifier's own qualifying wins reached his main-draw price one
+    block late, if at all.  Challenger rows keep their date: their own main
+    draw is never priced.
     """
     from fit import to_day
     from features import SEQ_ORDER
@@ -423,7 +700,9 @@ def qc_records(y0, y1=None, k=1.0):
     # the Elo baseline does -- walked each event backwards.  The rating fit
     # does not depend on order.
     qo = {"Q1": -4, "Q2": -3, "Q3": -2, "Q4": -1}
-    ms = sorted(load(y0, y1, qual_chall=True, manual=False)[0],
+    # manual=True: the archive's rows plus data/manual_qual_chall.csv, the
+    # reconstruction past the archive's 2026-06-01 end
+    ms = sorted(load(y0, y1, qual_chall=True)[0],
                 key=lambda m: (m.tourney_date, m.tid,
                                qo.get(m.rnd, SEQ_ORDER.get(m.rnd, 9))))
     for m in ms:
@@ -438,7 +717,7 @@ def qc_records(y0, y1=None, k=1.0):
             return min(max(won + shift * pts, 0.0), float(pts))
 
         w2d, l2d = m.w_svpt - m.w_1in, m.l_svpt - m.l_1in
-        out.append((to_day(m.tourney_date), m.w_id, m.l_id,
+        out.append((qual_day(m), m.w_id, m.l_id,
                     float(m.w_svpt), sh(m.w_won, m.w_svpt),
                     float(m.l_svpt), sh(m.l_won, m.l_svpt),
                     m.best_of, m.surface,
@@ -460,7 +739,7 @@ def load_with_qc(y0, y1, k=1.0, manual=True):
     from fit import to_day
     out = []
     for ms, is_qc in ((load(y0, y1, manual=manual)[0], False),
-                      (load(y0, y1, qual_chall=True, manual=False)[0], True)):
+                      (load(y0, y1, qual_chall=True, manual=manual)[0], True)):
         for m in ms:
             if not m.has_stats:
                 continue
@@ -470,7 +749,7 @@ def load_with_qc(y0, y1, k=1.0, manual=True):
                 if base is None:
                     continue                 # unknown level: leave it out
                 shift = k * (MAIN_SERVE - base)
-            t = to_day(m.tourney_date)
+            t = qual_day(m) if is_qc else to_day(m.tourney_date)
             wn = min(max(m.w_won + shift * m.w_svpt, 0.0), float(m.w_svpt))
             ln = min(max(m.l_won + shift * m.l_svpt, 0.0), float(m.l_svpt))
             out.append((t, m.w_id, m.l_id, float(m.w_svpt), wn,
@@ -479,18 +758,42 @@ def load_with_qc(y0, y1, k=1.0, manual=True):
     return out
 
 
+_PLAYER_IOC = {}
+
+
+def player_iocs():
+    """player id -> nationality from the archive's player file
+    (atp_players.csv), which lists every player the ATP ever gave an id,
+    match or no match.  Read once per process; {} without the file."""
+    if not _PLAYER_IOC:
+        path = os.path.join(DATA_DIR, "atp_players.csv")
+        try:
+            with open(path, newline="", encoding="utf-8") as fh:
+                for r in csv.DictReader(fh):
+                    ioc = (r.get("ioc") or "").strip().upper()
+                    if r.get("player_id") and ioc:
+                        _PLAYER_IOC[r["player_id"]] = ioc
+        except OSError:
+            pass
+    return _PLAYER_IOC
+
+
 def fill_iocs(matches):
     """Back-fill a blank nationality from the same player's other matches.
 
-    The tennisabstract feed publishes no country column, so every row newer
-    than the frozen mirror -- all 847 of 2026 -- arrives with winner_ioc and
-    loser_ioc blank.  Anything keyed on nationality would then silently drop
-    the most recent season, which is the season being priced.
+    The tennisabstract rows newer than the frozen mirror carry a country
+    only since 2026-12-12 (tools/ta/emit.py reads the page's [CTY] tag);
+    before that every one of them -- all 847 of 2026 -- arrived blank, and a
+    player new since the freeze had no country at all.  Anything keyed on
+    nationality would then silently drop the most recent season, which is
+    the season being priced.
 
     Filled from the nearest known row in TIME, not from the most common
     value: a handful of players change federation mid-career, and the mode
-    would keep assigning them the country they left.  Returns how many
-    fields it filled so a caller can gate on it.
+    would keep assigning them the country they left.  A player with no
+    country on any loaded row falls back to the archive's player file
+    (player_iocs).  Returns how many fields it filled so a caller can gate
+    on it.
     """
     known = {}
     for m in matches:
@@ -506,6 +809,10 @@ def fill_iocs(matches):
                 continue
             hist = known.get(getattr(m, f"{side}_id"))
             if not hist:
+                ioc = player_iocs().get(getattr(m, f"{side}_id"))
+                if ioc:
+                    setattr(m, f"{side}_ioc", ioc)
+                    filled += 1
                 continue
             # last one at or before this match, else the earliest after it
             best = None
@@ -542,18 +849,12 @@ def player_totals(matches):
 _TBL = None
 
 
-def data_asof():
-    """Newest tourney_date in the data, as 'YYYY-MM-DD', or None.
-
-    The as-of date of a price is today; the date the *data* stops is not, and
-    the gap between them is how stale the number is.  Reads only the newest
-    year file plus the manual sheet, so it costs nothing to call before
-    printing a price.
-    """
+def _newest(pattern, manual):
+    """Newest tourney_date in the newest archive file matching `pattern`
+    plus a manual sheet, as 'YYYY-MM-DD', or None."""
     dates = []
-    for path in sorted(glob.glob(os.path.join(DATA_DIR,
-                                              "atp_matches_[0-9]*.csv")))[-1:] \
-            + ([MANUAL] if os.path.exists(MANUAL) else []):
+    for path in sorted(glob.glob(os.path.join(DATA_DIR, pattern)))[-1:] \
+            + ([manual] if os.path.exists(manual) else []):
         try:
             with open(path, newline="", encoding="utf-8") as fh:
                 for r in csv.DictReader(fh):
@@ -566,6 +867,44 @@ def data_asof():
         return None
     d = max(dates)
     return f"{d[:4]}-{d[4:6]}-{d[6:]}"
+
+
+def data_asof():
+    """Newest tourney_date in the data, as 'YYYY-MM-DD', or None.
+
+    The as-of date of a price is today; the date the *data* stops is not, and
+    the gap between them is how stale the number is.  Reads only the newest
+    year file plus the manual sheet, so it costs nothing to call before
+    printing a price.  The main tour only: the qualifying/Challenger
+    supplement has its own end (supplement_asof).
+    """
+    return _newest("atp_matches_[0-9]*.csv", MANUAL)
+
+
+def supplement_asof():
+    """Newest tourney_date in the qualifying/Challenger supplement (the
+    archive's newest qual_chall file plus data/manual_qual_chall.csv), as
+    'YYYY-MM-DD', or None."""
+    return _newest("atp_matches_qual_chall_[0-9]*.csv", MANUAL_QC)
+
+
+def supplement_lag():
+    """(supplement end, main end, days) when the qualifying/Challenger
+    supplement stops more than SUPPLEMENT_LAG_DAYS before the main results,
+    else None.
+
+    Nothing reported it when the supplement stopped: data_asof read the
+    main file only, and from 2026-06-01 to 2026-12-12 the ratings lost every
+    qualifying and Challenger match -- players at 1,500+ rated points fell
+    from 452 to 274 -- with no word anywhere.  Replayed a year earlier, six
+    to ten months of it cost 0.005-0.02 nats.
+    """
+    main, supp = data_asof(), supplement_asof()
+    if not main:
+        return None
+    gap = (dt.date.fromisoformat(main)
+           - dt.date.fromisoformat(supp)).days if supp else 10 ** 6
+    return (supp, main, gap) if gap > SUPPLEMENT_LAG_DAYS else None
 
 
 def tour_avg(surface=None, era="recent_2015_2026", path="tour_avg.json"):
@@ -587,6 +926,73 @@ def tour_average(matches):
     won = sum(m.w_won + m.l_won for m in matches if m.has_stats)
     pts = sum(m.w_svpt + m.l_svpt for m in matches if m.has_stats)
     return (won / pts if pts else 0.0), pts
+
+
+def event_ids(matches, since="20000101"):
+    """(events under two ids, ids over two events, events, ids) among the
+    matches from `since` on -- an event being its start date and
+    features.event_key.
+
+    features.build, the walk's in-event run and its round-robin hold-back
+    all group a player's matches by tourney_id; a live price finds the
+    event by start date and name (features.event_key).  They must agree
+    (rule 19): an event under two ids is split for one and whole for the
+    other, and two events under one id are merged.  Both happened: Roland
+    Garros 2026 loaded under 2026-520 and the reconstruction's own id
+    (load merged the whole row in, fixed 2026-12-12), and that id was four
+    hashed digits that collide within a season (tools/ta/emit.event_id).
+    From 2000 on because two 1968-70 archive events split their id, and
+    nothing prices them."""
+    from features import event_key
+    by_event, by_tid = defaultdict(set), defaultdict(set)
+    for m in matches:
+        if m.tourney_date >= since:
+            e = (m.tourney_date, event_key(m.tname))
+            by_event[e].add(m.tid)
+            by_tid[m.tid].add(e)
+    return ({e: v for e, v in by_event.items() if len(v) > 1},
+            {t: v for t, v in by_tid.items() if len(v) > 1},
+            len(by_event), len(by_tid))
+
+
+def player_day_splits(entries):
+    """{(start date, player): ids} for every player in the main draws of
+    two events that start the same day -- one event under two ids, whatever
+    its names.
+
+    event_ids cannot see that kind of split: it groups by the name's key,
+    and so does the id tools/ta/emit.py writes, so an event the pages print
+    under two names its key does not fold ("Chisinau CH", "Chisinau Indoors
+    CH", 2026-11-30) is two events to both.  A player is a key that does
+    not come from the name.
+
+    `entries` are (start date, player, tourney_id, round), one per player
+    per match; leave Davis Cup out (a Finals week is one date and a tie per
+    id).  A player is in one event's draw a week, so only main-draw rounds
+    count.  Qualifying does not: a player out of one event's qualifying may
+    play another that week -- Sonego lost the qualifying of Prague and of
+    Biella, both 2016-07-25, and tour qualifying is dated at its event's
+    start but played the week before, so Roland Garros qualifiers who lose
+    play Challengers dated the same day -- and the reconstruction often
+    lacks the round a qualifier lost, so a win there cannot say he stayed.
+    Nothing in the archive's 270,662 tour and qualifying/Challenger rows
+    since 2000 is under two ids by this test (2,225 player-days are, by ids
+    alone).
+    """
+    by = defaultdict(set)
+    for day, who, tid, rnd in entries:
+        if rnd not in QUAL_ROUNDS:
+            by[(day, who)].add(tid)
+    return {k: v for k, v in by.items() if len(v) > 1}
+
+
+def match_entries(matches, since="20000101"):
+    """player_day_splits' entries for Match objects from `since` on, Davis
+    Cup (level D) left out."""
+    for m in matches:
+        if m.tourney_date >= since and m.level != "D":
+            yield m.tourney_date, m.w_id, m.tid, m.rnd
+            yield m.tourney_date, m.l_id, m.tid, m.rnd
 
 
 # --------------------------------------------------------------- MAIN
@@ -624,9 +1030,51 @@ if __name__ == "__main__":
             if ioc:
                 by_year[(pid, m.tourney_date[:4])].add(ioc)
     flips = sum(1 for v in by_year.values() if len(v) > 1)
-    ioc_ok = have / len(recent) >= 0.99 and flips == 0
+    # and the newest 120 days on their own: pooled over twelve seasons, a
+    # gap confined to the season being priced cannot fail the line above
+    # (until 2026-12-12 every player new since the archive froze had no
+    # country: 99.85% pooled, 96.6% in the newest 120 days)
+    last = max(m.tourney_date for m in recent)
+    lo = (dt.date(int(last[:4]), int(last[4:6]), int(last[6:]))
+          - dt.timedelta(days=120)).strftime("%Y%m%d")
+    newest = [m for m in recent if m.tourney_date > lo]
+    have_new = sum(1 for m in newest if m.w_ioc and m.l_ioc)
+    print(f"  newest 120 days: {have_new:,}/{len(newest):,} "
+          f"({have_new/max(len(newest), 1):.2%})")
+    ioc_ok = (have / len(recent) >= 0.99 and flips == 0
+              and have_new / max(len(newest), 1) >= 0.99)
     print(f"  players with two countries inside one season: {flips}")
-    print(f"  expected >=99% and 0 flips   ->  {'ok' if ioc_ok else 'FAIL'}")
+    print(f"  expected >=99% (also in the newest 120 days) and 0 flips   ->  "
+          f"{'ok' if ioc_ok else 'FAIL'}")
+
+    # --- one event, one tourney_id (event_ids), the main draw and its tour
+    # qualifying (the qualifying/Challenger load, which shares the event's
+    # id) together; then by a key the name does not give: a player in the
+    # main draws of two events that start the same day (player_day_splits)
+    qc, _qbad = load(2000, qual_chall=True)
+    split, merged, n_ev, n_id = event_ids(
+        matches + [m for m in qc if m.level != "C"])
+    print(f"\nEVENT-ID GATE  one tourney_id per (start date, event), 2000-2026")
+    print(f"  {n_ev:,} events, {n_id:,} ids (main draws and tour qualifying)")
+    for e, v in sorted(split.items())[:5]:
+        print(f"  SPLIT  {e[0]} {e[1][1]}: {sorted(v)}")
+    for t, v in sorted(merged.items())[:5]:
+        print(f"  MERGED {t}: {sorted(v)}")
+    tid_ok = not split and not merged
+    print(f"  events under two ids: {len(split)}, ids over two events: "
+          f"{len(merged)}")
+    for label, ms in (("main tour", matches), ("qualifying/Challenger", qc),
+                      ("both", matches + qc)):
+        pds = player_day_splits(match_entries(ms))
+        tid_ok = tid_ok and not pds
+        print(f"  {label:<22} players in two main draws of one date: "
+              f"{len(pds)}")
+        names = {}
+        for k, v in sorted(pds.items())[:5]:
+            names = names or {m.tid: m.tname for m in ms}
+            print(f"    SPLIT  {k[0]} player {k[1]}: "
+                  + ", ".join(f"{t} {names.get(t, '?')}" for t in sorted(v)))
+    print(f"  expected 0 everywhere   ->  {'ok' if tid_ok else 'FAIL'}")
 
     # --- age, which is back-filled by arithmetic and so must be consistent
     _n, _birth, seen = fill_ages(matches)
@@ -658,7 +1106,7 @@ if __name__ == "__main__":
     avg, pts = tour_average(modern)
     print(f"\nM1 GATE  tour average serve, 2000-2026")
     print(f"  {avg:.4f}   over {pts:,} service points")
-    ok = (0.630 <= avg <= 0.660) and ioc_ok and age_ok
+    ok = (0.630 <= avg <= 0.660) and ioc_ok and age_ok and tid_ok
     print(f"  expected ~0.645   ->  {'ok' if ok else 'FAIL'}")
 
     # --- TOUR_AVG_SERVE is not a constant: show the drift

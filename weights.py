@@ -544,7 +544,12 @@ def build(asof_day, years=None, half_life=None, prior_weight=None,
     supp = []
     if _FP.get("qc_supplement", True):
         from load import qc_records
-        supp = qc_records(y0, y1, k=_FP.get("qc_level_k", 1.0))
+        # to the newest season on disk, as the harness reads it: derive()
+        # cuts the window at asof_day, and a supplement row can sit in a
+        # later season's file than its date (tour qualifying is dated the
+        # day before its event, and the first week's events open in late
+        # December), so stopping at the as-of year would drop it here only
+        supp = qc_records(y0, None, k=_FP.get("qc_level_k", 1.0))
     from ratings import age_half_life
     hlf = age_half_life(half_life, asof_day, BIRTHDAYS,
                         _FP.get("age_m_young", 1.0), _FP.get("age_m_old", 1.0))

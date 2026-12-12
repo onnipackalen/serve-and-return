@@ -39,13 +39,13 @@ def to_tuples(matches):
 def name_map(y0, y1=None):
     """id -> display name for every player the ratings can contain.
 
-    Main-tour files first (the newest spelling wins), then the manual file
+    Main-tour files first (the newest spelling wins), then the manual files
     and the qualifying/Challenger files for anyone still unnamed.  Until
     2026-12-10 only the main tour was read, so a player rated mostly on the
     supplement, or seen only in the reconstruction, had no name and could
     not be priced by name at all -- 21 of them above the 1,500-point floor.
     """
-    from load import latest_year, MANUAL
+    from load import latest_year, MANUAL, MANUAL_QC
     if y1 is None:
         y1 = latest_year()
     names = {}
@@ -57,7 +57,7 @@ def name_map(y0, y1=None):
             for r in csv.DictReader(fh):
                 names[r["winner_id"]] = r["winner_name"]
                 names[r["loser_id"]] = r["loser_name"]
-    more = ([MANUAL] if os.path.exists(MANUAL) else []) + [
+    more = [p for p in (MANUAL, MANUAL_QC) if os.path.exists(p)] + [
         os.path.join(DATA_DIR, f"atp_matches_qual_chall_{y}.csv")
         for y in range(y1, y0 - 1, -1)]
     for p in more:

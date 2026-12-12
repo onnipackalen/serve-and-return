@@ -30,14 +30,13 @@ import backtest as B
 import fastgames as FG
 from features import score_parts
 from fit import to_day
-from load import load, latest_year
-
-INCOMPLETE = ("RET", "W/O", "DEF", "WEA", "ABN", "Walkover", "Default", "UNK")
+from load import incomplete, load, latest_year
 
 
 def realised_games(score):
-    if not score or any(t in score.upper() for t in
-                        ("W/O", "WALKOVER", "DEF", "RET")):
+    """Games played, or None for a match not played to a finish
+    (load.incomplete, the marker test load.py and features.py share)."""
+    if not score or incomplete(score):
         return None
     sw, sl, gw, gl = score_parts(score, True)
     return gw + gl if (gw + gl) else None

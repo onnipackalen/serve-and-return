@@ -28,7 +28,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 from parse_frag import parse
-from build import CUT, MAIN_ROUNDS, is_main_tour, split_result, ta_date, clean
+from build import (CUT, MAIN_ROUNDS, SACK, is_main_tour, require_archive,
+                   split_result, ta_date, clean)
 from recon import solve, best
 
 FRAGS = os.path.join(HERE, "frags")
@@ -38,7 +39,7 @@ STATS = ("ace", "df", "svpt", "1stIn", "1stWon", "2ndWon")
 def archive():
     """(tourney_date, round, player) -> that player's own serve counts."""
     out = {}
-    for p in sorted(glob.glob(os.path.join(ROOT, "data/sackmann/atp",
+    for p in sorted(glob.glob(os.path.join(SACK,
                                            "atp_matches_20[0-9][0-9].csv"))):
         for r in csv.DictReader(open(p)):
             for who, pre in (("winner", "w"), ("loser", "l")):
@@ -48,6 +49,7 @@ def archive():
 
 
 def main():
+    require_archive("tools/ta/gate.py")
     arc = archive()
     known = {n for _d, _r, n in arc}
     exact = wrong = skipped = 0

@@ -16,7 +16,8 @@ Five jobs, in the order they have to happen:
      is reported and skipped, never a reason to stop: step 2 is where new
      results actually come from.
   2. refresh results past the mirror's cutoff from tennisabstract.com into
-     data/manual_matches.csv (tools/ta/refresh.py; see that file for what
+     data/manual_matches.csv, and qualifying and Challenger results into
+     data/manual_qual_chall.csv (tools/ta/refresh.py; see that file for what
      the reconstruction costs in fidelity and how it is checked)
   3. extend the weather cache to today, so the newly-added tournaments have
      the conditions the density feature needs
@@ -25,9 +26,23 @@ Five jobs, in the order they have to happen:
      numbers is a provenance failure, not a rounding difference.  It also
      lists the newest season's events the venue table cannot place (no
      weather, indoor flag or home term for them): a warning, not a FAIL.
+     And it warns when the qualifying/Challenger supplement trails the main
+     results by more than load.SUPPLEMENT_LAG_DAYS: a stalled supplement
+     looks like nothing at all (it stopped unseen from 2026-06-01 to
+     2026-12-12), and replayed a year earlier, six to ten months of it cost
+     0.005-0.02 nats.
   5. invalidate the ratings cache, which is now stale by construction
 
-After this, re-derive:  python3 tennis.py fit
+Every data path follows load.py's DATA_DIR, so TENNIS_DATA moves the mirror,
+the manual files and the refresh together; the manual files and the raw-row
+ledger live two folders above it, and while one is left behind in this
+repository's data/ the refresh refuses and VERIFY fails (load.stranded).
+The scripts it runs and the cache it clears are this repository's, from any
+working directory.
+
+After this, re-derive with the refit chain, which ends with every gate:
+    sh tools/refit_chain.sh /tmp/chain.log
+(`tennis.py fit` alone refits the ratings and nothing that depends on them.)
 """
 
 import glob
@@ -36,13 +51,22 @@ import subprocess
 import sys
 from collections import defaultdict
 
-# Anchored to this file, not the working directory: run from anywhere else,
+# Anchored, not relative to the working directory: run from anywhere else,
 # relative paths made the mirror check say "not a git clone" about a clone
 # that exists, and --check silently dropped the manual-row count.
+# The mirror is the git checkout the archive's atp/ folder sits in
+# (load.DATA_DIR, which TENNIS_DATA moves), and the manual files are
+# load.py's; until 2026-12-12 this was the relative "data/sackmann" whatever
+# TENNIS_DATA said
+from load import DATA_DIR as _DATA_DIR, MANUAL as _MANUAL
+REPO = os.path.dirname(_DATA_DIR)
+# and the scripts it runs and the rating books it invalidates are this
+# repository's, wherever it is run from: until 2026-12-12 they were the
+# relative "tools/ta/refresh.py", "weather.py" and "cache", so run from
+# anywhere but the repository both refreshes FAILED, no book was
+# invalidated, and price.py kept reusing books derived from the old data
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.join(HERE, "data", "sackmann")
-CACHE = os.path.join(HERE, "cache")
-MANUAL = os.path.join(HERE, "data", "manual_matches.csv")
+CACHE = os.path.join(HERE, "cache")             # price.CACHE_DIR
 
 
 def sh(*args, cwd=HERE):
@@ -119,7 +143,22 @@ def verify():
     from venues import newest_unplaced
     for line in newest_unplaced(modern):
         print(f"  {line}")
-    return ok, {"avg": avg, "n": len(modern)}
+    from load import data_asof, supplement_asof, supplement_lag
+    lag = supplement_lag()
+    print(f"  qual/Challenger to     {supplement_asof()}  "
+          f"(main results to {data_asof()})")
+    if lag:
+        print(f"  WARNING: the qualifying/Challenger supplement trails the main "
+              f"results by {lag[2]} days -- thin players are rated without "
+              "their recent matches (tools/ta/refresh.py, "
+              "data/manual_qual_chall.csv)")
+    # TENNIS_DATA moved the archive and a manual file stayed behind: load()
+    # reads none of it, and the refresh refused to start it over
+    from load import stranded
+    for _f, old, new in stranded():
+        ok = False
+        print(f"  NOT READ: {old} -- with TENNIS_DATA set it belongs at {new}")
+    return ok, {"avg": avg, "n": len(modern), "supplement_lag": lag}
 
 
 if __name__ == "__main__":
@@ -147,12 +186,18 @@ if __name__ == "__main__":
         if code:
             print("  weather extend FAILED -- density will fall back to None")
 
-    if os.path.exists(MANUAL):
-        n = sum(1 for _ in open(MANUAL)) - 1
-        print(f"\nmanual_matches.csv: {n} extra rows will be merged\n")
+    if os.path.exists(_MANUAL):
+        n = sum(1 for _ in open(_MANUAL)) - 1
+        print(f"\n{_MANUAL}: {n} extra rows will be merged")
+    from load import MANUAL_QC
+    if os.path.exists(MANUAL_QC):
+        n = sum(1 for _ in open(MANUAL_QC)) - 1
+        print(f"manual_qual_chall.csv: {n} extra qualifying/Challenger rows "
+              "will be merged")
+    print()
 
-    print("re-verifying provenance (the mirror is third party):")
-    ok, _ = verify()
+    print("\nre-verifying provenance (the mirror is third party):")
+    ok, summary = verify()
 
     if not check_only:
         # historical-date books are cached as weights_<day>.json (book_*.json
@@ -165,5 +210,8 @@ if __name__ == "__main__":
         print(f"\ninvalidated {len(stale)} cached rating book(s)")
         print("matchgrid.npz kept -- it depends on the rules, not the data")
 
-    print("\n" + ("VERIFY PASS" if ok else "VERIFY FAIL -- do not trust these ratings"))
+    print("\n" + ("VERIFY FAIL -- do not trust these ratings" if not ok else
+                  "VERIFY PASS, with a WARNING: the qualifying/Challenger "
+                  "supplement is stale (above)" if summary["supplement_lag"]
+                  else "VERIFY PASS"))
     sys.exit(0 if ok else 1)

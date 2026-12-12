@@ -88,7 +88,7 @@ def main():
     import price as P
     from features import score_parts
     from fit import to_day
-    from load import load
+    from load import incomplete, load
 
     lines = load_lines(path)
     print(f"{len(lines):,} totals lines loaded from {path}")
@@ -96,8 +96,7 @@ def main():
     matches, _ = load(2015)
     by_pair = {}
     for m in matches:
-        if not m.score or any(t in m.score.upper()
-                              for t in ("RET", "W/O", "DEF")):
+        if not m.score or incomplete(m.score):
             continue
         _a, _b, gw, gl = score_parts(m.score, True)
         if gw + gl:

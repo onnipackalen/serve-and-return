@@ -35,6 +35,7 @@ import sys
 
 from venues import distance_km
 from collections import defaultdict
+from load import incomplete
 
 # Round order within an event.  RR/BR are round-robin and bronze matches,
 # which do not sit in the knockout sequence; they are treated as first.
@@ -82,11 +83,12 @@ def score_parts(score, winner_side):
 
     A run is not just a count of wins: reaching a quarter-final in straight
     sets says something different about a player than scraping there in five,
-    and it costs a different amount.  Retirements and walkovers return zeros
-    rather than a guess.
+    and it costs a different amount.  A match not played to a finish
+    (load.incomplete: retirements, walkovers, defaults, abandoned) returns
+    zeros rather than a guess -- until 2026-12-12 an abandoned ("ABD")
+    match was counted as played.
     """
-    if not score or any(t in score.upper()
-                        for t in ("W/O", "WALKOVER", "DEF", "RET")):
+    if not score or incomplete(score):
         return 0, 0, 0, 0
     sw = sl = gw = gl = 0
     for tok in score.split():
@@ -900,10 +902,11 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     # federation mid-career and the current one is the one that decides
     # whether they are at home.
     if mine:
-        # the most recent match THAT CARRIES ONE.  The tennisabstract feed
-        # leaves winner_ioc/loser_ioc blank -- all 847 rows of 2026 -- so
-        # taking simply the latest match would return None for every active
-        # player, which is the whole population being priced.
+        # the most recent match THAT CARRIES ONE.  Until 2026-12-12 the
+        # tennisabstract rows had winner_ioc/loser_ioc blank -- all 847 of
+        # 2026 -- so taking simply the latest match returned None for every
+        # active player, the whole population being priced; a row can still
+        # lack one (load.fill_iocs fills most).
         for m in sorted(mine, key=lambda m: m.tourney_date, reverse=True):
             ioc = m.w_ioc if m.w_id == pid else m.l_ioc
             if ioc:

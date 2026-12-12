@@ -113,6 +113,7 @@ class State:
             pass
 
         self.staleness = P.staleness(self.book)
+        self.supp_staleness = P.supplement_staleness(self.book)
         self.roster = self._roster()
         say(f"  {len(self.roster):,} players with a rating")
         self.events = self._events()
@@ -394,6 +395,12 @@ def _num(q, k, lo, hi, default=None, integer=False):
     return x
 
 
+def _supp(sq):
+    """price.supplement_staleness as JSON: {end, days}, end null when there
+    is no qualifying/Challenger file at all; None when current."""
+    return {"end": sq[0], "days": sq[1]} if sq else None
+
+
 def api_meta(_q):
     b = STATE.book
     end, gap = STATE.staleness or (P.data_asof(), 0)
@@ -405,6 +412,9 @@ def api_meta(_q):
         "tour_avg": P.TOUR_AVG,
         "tour_form_sd": b.tour_form_sd,
         "data_end": end, "stale_days": gap,
+        # the qualifying/Challenger results, when they end well before the
+        # rest (price.supplement_staleness); null when they are current
+        "supplement_stale": _supp(STATE.supp_staleness),
         "ratings_age_days": P.ratings_age(b),
         "surfaces": sorted(P.SURFACES),
         # the tournament list: names that resolve to a logged event of the
@@ -746,6 +756,9 @@ def api_price(q, log=False):
     st = STATE.staleness
     if st:
         out["stale"] = {"end": st[0], "days": st[1]}
+    sq = _supp(STATE.supp_staleness)
+    if sq:
+        out["supplement_stale"] = sq
     age = P.ratings_age(book)
     if age:
         out["ratings_age"] = {"asof": str(P.asof_date(book)), "days": age}
