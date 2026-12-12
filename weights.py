@@ -604,8 +604,9 @@ if __name__ == "__main__":
     if q:
         import players
         query = " ".join(q)
-        prom = (lambda pid: w["form"].get(pid, {}).get("matches", 0) * 1000.0
-                + w["overall"]["den"].get(pid, 0.0))
+        from price import name_prominence      # the app's and the CLI's tie-break
+        prom = (lambda pid: name_prominence(w["form"], w["overall"]["den"],
+                                            pid))
         hits = players.search(w["names"], query, prom)
         if not hits:
             near = players.suggest_line(

@@ -16,6 +16,7 @@ the interpolation error rather than assuming it away.
 """
 
 import json
+import math
 import os
 import random
 import sys
@@ -109,6 +110,53 @@ def expected(pa, pb, best_of=3):
 BIAS = {3: 0.53, 5: 1.59}
 
 
+def _form_pmf(pa, pb, best_of, form_sd_a, form_sd_b, draws, seed):
+    """Games distribution integrated over the match-day form draw, before
+    the bias correction.  The one place the draws are made: the printed
+    mean and the ladder used to draw separately, and a player with no form
+    sd shifted one of them onto different random numbers."""
+    acc = [0.0] * (MAX_GAMES + 1)
+    if not (form_sd_a or form_sd_b):
+        pairs = [(pa, pb)]
+    else:
+        rng = random.Random(seed)
+        pairs = [(pa + rng.gauss(0, form_sd_a), pb + rng.gauss(0, form_sd_b))
+                 for _ in range(max(1, draws))]
+    for qa, qb in pairs:
+        for g, p in enumerate(distribution(qa, qb, best_of)):
+            acc[g] += p / len(pairs)
+    return acc
+
+
+def dist_form(pa, pb, best_of=3, form_sd_a=0.0, form_sd_b=0.0,
+              draws=12, seed=0):
+    """Games distribution integrated over form, shifted by the fitted bias.
+
+    The shift is the bias itself, not the nearest whole game: a mixture of
+    the floor and ceiling shifts, (1 - f) * shift(k) + f * shift(k + 1)
+    with k + f = BIAS.  Until 2026-12-12 it moved the whole distribution by
+    round(BIAS) -- 1 game in best-of-3, 2 in best-of-5 -- so every ladder
+    sat 0.47 (bo3) / 0.41 (bo5) games below the corrected mean printed
+    beside it, and quoted P(over) 2.6 points low on average in best-of-3
+    (3.7 at 21.5 games; finding #117).  Paired on the walk-forward's 27,928
+    complete matches, the over/under log loss at tools/totals.py's lines
+    fell 0.0054 nats per best-of-3 line (t -18) and 0.0006 in best-of-5
+    (t -1.8); over all of them, 0.0046 and 0.0044 on the two halves (t -13
+    each).
+    """
+    acc = _form_pmf(pa, pb, best_of, form_sd_a, form_sd_b, draws, seed)
+    bias = BIAS.get(best_of, 0.0)
+    if not bias:
+        return acc
+    k = int(math.floor(bias))
+    f = bias - k
+    out = [0.0] * (MAX_GAMES + 1)
+    for g, p in enumerate(acc):
+        out[max(0, g - k)] += (1.0 - f) * p
+        out[max(0, g - k - 1)] += f * p
+    return out
+
+
 def expected_form(pa, pb, best_of=3, form_sd_a=0.0, form_sd_b=0.0,
                   draws=12, seed=0, correct=True):
     """Expected total games, integrating over the match-day form draw.
@@ -117,38 +165,15 @@ def expected_form(pa, pb, best_of=3, form_sd_a=0.0, form_sd_b=0.0,
     their rated level.  price.py does not assume that, and neither should
     this -- form variation makes some matches lopsided, and lopsided matches
     are SHORT.  Ignoring it over-predicted length by 1.5 games.
+
+    The mean OF dist_form (or of the uncorrected distribution when
+    `correct` is False), so the corrected mean the app prints and the
+    ladder beside it are one distribution and cannot disagree.
     """
-    if not (form_sd_a or form_sd_b):
-        e = expected(pa, pb, best_of)
-    else:
-        rng = random.Random(seed)
-        tot = 0.0
-        for _ in range(draws):
-            tot += expected(pa + rng.gauss(0, form_sd_a),
-                            pb + rng.gauss(0, form_sd_b), best_of)
-        e = tot / draws
-    return e - (BIAS.get(best_of, 0.0) if correct else 0.0)
-
-
-def dist_form(pa, pb, best_of=3, form_sd_a=0.0, form_sd_b=0.0,
-              draws=12, seed=0):
-    """Games distribution integrated over form, shifted by the fitted bias."""
-    rng = random.Random(seed)
-    acc = [0.0] * (MAX_GAMES + 1)
-    n = max(1, draws) if (form_sd_a or form_sd_b) else 1
-    for _ in range(n):
-        qa = pa + rng.gauss(0, form_sd_a) if form_sd_a else pa
-        qb = pb + rng.gauss(0, form_sd_b) if form_sd_b else pb
-        d = distribution(qa, qb, best_of)
-        for g, p in enumerate(d):
-            acc[g] += p / n
-    shift = int(round(BIAS.get(best_of, 0.0)))
-    if shift:
-        out = [0.0] * (MAX_GAMES + 1)
-        for g, p in enumerate(acc):
-            out[max(0, g - shift)] += p
-        return out
-    return acc
+    d = (dist_form(pa, pb, best_of, form_sd_a, form_sd_b, draws, seed)
+         if correct else
+         _form_pmf(pa, pb, best_of, form_sd_a, form_sd_b, draws, seed))
+    return sum(g * p for g, p in enumerate(d))
 
 
 def p_over_form(pa, pb, line, best_of=3, form_sd_a=0.0, form_sd_b=0.0,

@@ -48,11 +48,16 @@ Sourcing scales everything (confirmed 1.0, reported 0.65, speculative 0.30),
 a report decays with a 21-day half-life, and it is halved again once the
 player has completed two matches since it was filed.
 
-**Every application to a live price is logged** to data/news_applied.jsonl
-with the price before and after (a dated price is a replay, not the
-morning of a match, so it is not). That is what makes this fittable later: once a few hundred
-matches have been priced with news attached, the log plus results is a
-dataset and `news_w` becomes a measured parameter instead of a chosen one.
+**Every live price asked for with news applied is logged** to
+data/news_applied.jsonl -- the CLI's price and prompt, and the app's "record
+this price" -- with the price before and after the news, the time and the
+conditions it was priced under: one row per report, match, set of conditions
+and day, the latest kept. Rendering the app's page writes nothing (it
+re-prices on every change of a control), and neither does a dated price (a
+replay, not the morning of a match). That is what makes this fittable
+later: once a few hundred matches have been priced with news attached, the
+log plus results is a dataset and `news_w` becomes a measured parameter
+instead of a chosen one.
 Until then, treat it as an opinion the model is willing to hold, not a
 finding.
 """
@@ -476,19 +481,82 @@ def weight(rec, form_sd, asof_day, played_since=0, scale=1.0):
     }
 
 
+def _applied_key(row, today):
+    """What makes two log rows the same application: the pair, the reports
+    on file for them (their stored text, so an edited report is a new
+    one), the ratings date priced, the day it was priced, the conditions
+    it was priced under -- surface, format, tournament, round, entry codes,
+    the curves, calibration and form_scale -- and who asked (`source`).
+    Not the order the two players were named in: the entry codes are keyed
+    by player."""
+    import hashlib
+    store = _load()
+    reports = {pid: hashlib.sha1(json.dumps(store.get(pid), sort_keys=True)
+                                 .encode()).hexdigest()[:12]
+               for pid in sorted(row.get("news") or {})}
+    a, b = str(row.get("a")), str(row.get("b"))
+    ea, eb = (list(row.get("entry") or ()) + [None, None])[:2]
+    cond = {"surface": row.get("surface"), "best_of": row.get("best_of"),
+            "tournament": (row.get("tournament") or "").strip().lower()
+            or None,
+            "round": row.get("round"), "entry": {a: ea, b: eb},
+            "curves": row.get("curves"), "calibrate": row.get("calibrate"),
+            "form_scale": row.get("form_scale"),
+            "source": row.get("source")}
+    return json.dumps([sorted((a, b)), reports, row.get("asof"), today, cond],
+                      sort_keys=True)
+
+
 def log_applied(row):
-    """Append what was actually applied, so this can be fitted one day.
+    """Keep what was actually applied, so this can be fitted one day: one
+    row per report, match, set of conditions and day (_applied_key), with
+    the time it was priced -- the latest of them, so a price asked again
+    replaces the earlier one.  Returns whether a row was written.
 
     The whole reason these weights are a prior and not a measurement is that
     no archive exists of what the news said on the morning of a match. This
-    file is that archive, starting now.
+    file is that archive, starting now.  Only an explicit live price writes
+    to it (price.report's `log`: the CLI, the app's "record this price"; a
+    dated price is a replay, not the morning of a match).
+    Until 2026-12-12 every render of the app's page appended a row with no
+    time, so the log weighted a match by how often a page refreshed; the
+    first fix kept the first render of the day, which was usually a price
+    nobody asked for -- before the tournament, surface and format were set
+    -- and then dropped the real one as a duplicate (findings #41, #73).
     """
+    now = dt.datetime.now()
+    key = _applied_key(row, now.date().isoformat())
+    new = json.dumps(dict(row, key=key,
+                          logged=now.isoformat(timespec="seconds")),
+                     sort_keys=True) + "\n"
+
+    def same(line):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            return False
+        return isinstance(d, dict) and d.get("key") == key
+
+    try:
+        with open(APPLIED) as fh:
+            keep = [ln.rstrip("\n") for ln in fh
+                    if ln.strip() and not same(ln)]
+    except FileNotFoundError:
+        keep = []
+    except OSError:
+        return False            # never rewrite a log that could not be read
     try:
         os.makedirs(os.path.dirname(APPLIED), exist_ok=True)
-        with open(APPLIED, "a") as fh:
-            fh.write(json.dumps(row, sort_keys=True) + "\n")
+        # the whole file, through a temporary one: an earlier row of this
+        # key goes, and a failure half-way leaves the old file as it was
+        tmp = APPLIED + ".tmp"
+        with open(tmp, "w") as fh:
+            fh.writelines(ln + "\n" for ln in keep)
+            fh.write(new)
+        os.replace(tmp, APPLIED)
+        return True
     except OSError:
-        pass
+        return False
 
 
 # --------------------------------------------------------------------- CLI

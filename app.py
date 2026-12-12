@@ -24,11 +24,18 @@ learned:
     simulation carries the *actual* output of `price.report` / `simulate.report`
     in a panel you can open.  If the pretty layout ever disagrees with the
     tool, you can see it disagree.
-  * **Standard library only.**  The project depends on numpy and pandas
-    because the model needs them.  A web framework would be a dependency the
-    model does not need, for a viewer that runs on one machine.
+  * **Standard library only.**  The project depends on numpy because the
+    model needs it.  A web framework would be a dependency the model does
+    not need, for a viewer that runs on one machine.
   * **Localhost only.**  The data is CC BY-NC-SA 4.0: personal, non-commercial.
-    Binding to 0.0.0.0 would be republishing it.
+    Binding to 0.0.0.0 would be republishing it.  And only to itself: a
+    request whose Host is not this server's own address is refused (DNS
+    rebinding), and the two writes -- POST /api/news, which stores a report,
+    and POST /api/record, which adds a price that used one to the news log
+    -- must come from this page: same origin, JSON, and the per-run token
+    the page is served with, or any website open in the same browser could
+    store a report that blocks a player or moves a price.  A GET writes
+    nothing.
 
 The state is loaded once into the process, so every request after the first
 is instant.  The one slow derivation -- features.build, nine seconds over
@@ -41,11 +48,14 @@ import collections
 import datetime as dt
 import io
 import json
+import math
 import os
+import secrets
 import sys
 import threading
 import traceback
 import webbrowser
+from http.cookies import SimpleCookie
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, unquote
 
@@ -104,7 +114,8 @@ class State:
         self.staleness = P.staleness(self.book)
         self.roster = self._roster()
         say(f"  {len(self.roster):,} players with a rating")
-        self.venue_hints = self._venue_hints()
+        self.events = self._events()
+        self.venue_list = self._venue_list()
 
         # 9s over 64k rows, and only the player page needs it
         self.feats = None
@@ -134,35 +145,110 @@ class State:
             self.feats_error = str(e)
             traceback.print_exc()
 
-    def _venue_hints(self):
-        """Surface and format each venue was last played on, from the archive.
+    def _events(self):
+        """Every event in the match log, keyed by features.event_key -- the
+        key the price path matches a typed tournament with (the in-event
+        update; the curves' home flag, the entry code the archive logged
+        there and the 28-day count's anchor; the venue's weather) -- with
+        the surface and format its newest edition was played on.
 
-        Naming a tournament should set the two controls people forget.  The
-        venue table knows where a tournament is, not what it is played on;
-        the match log does, so the most recent edition's most common
-        (surface, best_of) is offered, keyed the way the page's venue list
-        is spelled.
+        Naming a tournament should set the two controls people forget, and
+        it must set them for the event the price will actually use: until
+        2026-12-12 the page looked the text up in a table keyed by venue
+        name, so "Rome", "Madrid", "Monte-Carlo" or "Queen's" set nothing
+        while the server priced them as those events -- after Wimbledon,
+        "Rome" priced on grass, best of 5 (#27).
         """
-        by_key = {}
+        acc = {}
         for m in self.matches:
-            k = V.lookup_key(m.tname) if m.tname else None
-            if not k:
+            # a live Book sees an edition that started after its own day as
+            # the running one, as the price path does (features.event_rows
+            # live=): the log can be newer than weights.json
+            if not m.tname or (not self.book.live
+                               and F._day(m.tourney_date) > self.book.asof):
                 continue
-            by_key.setdefault(k, {}).setdefault(
-                m.tourney_date, collections.Counter())[(m.surface, m.best_of)] += 1
+            ed = acc.setdefault(F.event_key(m.tname), {}).setdefault(
+                m.tourney_date, (collections.Counter(), collections.Counter()))
+            ed[0][(m.surface, m.best_of)] += 1
+            ed[1][m.tname.strip()] += 1
         out = {}
-        for k, editions in by_key.items():
+        for k, editions in acc.items():
             last = max(editions)
-            (surface, bo), _n = editions[last].most_common(1)[0]
-            out[k.title()] = {"surface": (surface or "").lower(),
-                              "best_of": bo, "last": last}
-        # the names venues.ALIAS resolves ("Turin" is the Tour Finals): the
-        # server already prices them as that event, so the page must set
-        # its surface and format too, or one match prices two ways
-        for alias, key in V.ALIAS.items():
-            if key.title() in out:
-                out.setdefault(alias.title(), out[key.title()])
+            fmt, names = editions[last]
+            (surface, bo), _n = fmt.most_common(1)[0]
+            # the name the log uses most for that edition; between equals
+            # the better-capitalised one ("US Open" over "Us Open")
+            title = max(names, key=lambda n: (names[n],
+                                              sum(c.isupper() for c in n), n))
+            out[k] = {"title": title, "surface": (surface or "").lower() or None,
+                      "best_of": bo, "last": last,
+                      "matches": sum(fmt.values())}
         return out
+
+    def venue(self, text):
+        """What a typed tournament resolves to, for /api/venue: the same
+        features.event_key the price path uses, so the page sets surface and
+        format for exactly the event the call is priced at."""
+        out = {"ok": False, "query": text, "title": None, "key": None,
+               "surface": None, "best_of": None, "indoor": None,
+               "event_start": None, "why": ""}
+        if not text:
+            out["why"] = "no tournament named"
+            return out
+        k = F.event_key(text)
+        vkey = k[1] if k[0] == "venue" else None
+        e = self.events.get(k)
+        key = ":".join(x for x in k if x)
+        if vkey:
+            out["indoor"] = bool(V.VENUES[vkey][3])
+        if e:
+            start = f"{e['last'][:4]}-{e['last'][4:6]}-{e['last'][6:]}"
+            # event_rows' window: started in the 21 days to the ratings'
+            # day, or after it on a live Book
+            ago = self.book.asof - F._day(e["last"])
+            running = ago <= 21 and (ago >= 0 or self.book.live)
+            note = next((v for n, v in FORMAT_NOTE.items()
+                         if n in F.norm_event(e["title"])), None)
+            out.update(ok=True, title=e["title"], key=key,
+                       surface=e["surface"], best_of=e["best_of"],
+                       event_start=start)
+            out["why"] = (
+                f"{e['title']}: {e['surface'] or 'surface unknown'}, best of "
+                f"{e['best_of']}, as "
+                + (f"in the edition running now (started {start})" if running
+                   else f"last played (the edition of {start})")
+                + ("" if vkey else
+                   " -- no venue on file, so no weather or home advantage")
+                + (f". Played with {note}, which the model does not price: "
+                   f"it prices standard sets" if note else ""))
+        elif vkey:
+            out.update(ok=True, title=vkey.title(), key=key)
+            out["why"] = (f"{vkey.title()}: a venue on file (weather and home "
+                          f"country apply), but the match log has no edition "
+                          f"of it -- set the surface and format yourself")
+        else:
+            out["why"] = (f"no tournament matching {text!r} in the match log "
+                          f"or the venue table -- it sets nothing and adds no "
+                          f"weather, home advantage or in-event update; check "
+                          f"the spelling, or set surface and format yourself")
+        return out
+
+    def _venue_list(self):
+        """The tournament list the page offers: the events of the last two
+        seasons, each under the name the log gives it, and only names that
+        resolve back to their own event -- "Nextgen Finals" was offered and
+        found none of the logged "Next Gen Finals" matches (#17).  A team tie
+        ("... ARG vs GER") is a match, not a tournament anyone names.
+
+        What a typed name sets is /api/venue's answer (State.venue), the
+        price path's own matcher; the page has no table of its own.  (Until
+        2026-12-12 /api/meta also sent one, venue_hints -- three quarters of
+        its bytes, and nothing read it once the page asked /api/venue.)
+        """
+        return sorted({e["title"] for k, e in self.events.items()
+                       if self.book.asof - F._day(e["last"]) <= 730
+                       and " vs " not in e["title"].lower()
+                       and F.event_key(e["title"]) == k})
 
     def _roster(self):
         """Every player with any rating, with one comparable summary number.
@@ -170,10 +256,11 @@ class State:
         Ranking players needs a scalar, and this model does not have one --
         it has a serve rating and a return rating, which trade off.  The
         honest scalar is the model's own answer to "what would this player do
-        against a tour-average opponent": run the same win_prob the pricing
-        path runs, with a synthetic opponent sitting exactly at tour average
-        on both sides.  It is not a new quantity, it is the model evaluated
-        at a fixed reference.
+        against a tour-average opponent": price.vs_tour_average, the pricing
+        arithmetic itself with an opponent sitting exactly at tour average on
+        both sides.  It is not a new quantity, it is the model evaluated at a
+        fixed reference.  (Until 2026-12-12 this was a second formula that
+        skipped form_scale; ranks moved two places on average, #34/#74.)
         """
         b = self.book
         ta = P.TOUR_AVG
@@ -183,11 +270,7 @@ class State:
             if not n:
                 continue
             fm = b.form.get(pid, {})
-            # opponent at tour average: their serve is ta, and their return
-            # is average, so it takes nothing off this player's serve
-            p_vs_avg = win_prob(sv, ta - (rt - (1 - ta)), 3,
-                                form_sd=b.form_sd(pid),
-                                form_sd_b=b.tour_form_sd)
+            p_vs_avg = P.vs_tour_average(b, pid, None, 3)
             surf = b.surface.get(pid, {})
             out.append({
                 "id": pid, "name": name,
@@ -210,6 +293,12 @@ STATE = None            # set by main(); one process, one model
 
 # ------------------------------------------------------------------ the API
 
+# events the log records with a best_of the model prices as standard sets
+# although they are not (docs/handoff.md, Next steps 9)
+FORMAT_NOTE = {"nextgen": "Fast4 sets (first to four games)",
+               "lavercup": "a match tiebreak in place of a deciding set"}
+
+
 def _cand(pid):
     """The candidate dict price.report expects, built from an id.
 
@@ -229,10 +318,75 @@ def _surface(q):
     lowercase string straight through does not raise -- it silently finds no
     surface split and prices the match on the overall rating, which is a
     wrong number with no error attached.  Every surface entering this module
-    goes through here.
+    goes through here; anything that is not a surface is a 400.
     """
-    v = (q.get("surface", [""])[0] or "").strip().lower()
+    v = _text(q, "surface").lower()
+    if v and v not in P.SURFACES:
+        raise ValueError(f"surface {v!r} is not one of: "
+                         f"{', '.join(sorted(P.SURFACES))} (or blank for all)")
     return P.SURFACES.get(v)
+
+
+# ---- what the API accepts.  A value outside it is a 400 with a sentence,
+# never a 500 or a silently different price: best_of=4 was a KeyError trace,
+# round=xyz was priced as a knockout, and a 3,000-character name took 13 s
+# to search (#43).
+
+MAX_TEXT = 100          # characters in a typed name or tournament
+
+
+def _text(q, k):
+    v = (q.get(k, [""])[0] or "").strip()
+    if len(v) > MAX_TEXT:
+        raise ValueError(f"{k} is {len(v):,} characters long; the limit is "
+                         f"{MAX_TEXT}")
+    return v
+
+
+def _best_of(q):
+    v = _text(q, "best_of") or "3"
+    if v not in ("3", "5"):
+        raise ValueError(f"best_of must be 3 or 5, not {v!r}")
+    return int(v)
+
+
+def _round(q):
+    """The round being priced: None (blank: work it out from the matches
+    already played there), RR (a group match), KO (a knockout one), or a
+    round code (BR, R128 ... F, Q1-Q4), in any case, with the spellings
+    price.normalise_round takes (final, semi, group ...) -- the one round
+    parser, which the CLI's --round and sim's --round use too.  Anything
+    else is a 400."""
+    return P.normalise_round(_text(q, "round"))
+
+
+def _entry(q, k):
+    """How a player got into the draw: None (unknown) or one of
+    price.ENTRY_CHOICES, in any case."""
+    v = _text(q, k)
+    if not v:
+        return None
+    for c in P.ENTRY_CHOICES:
+        if v.upper() == c.upper():
+            return c
+    raise ValueError(f"{k} {v!r} is not one of: {', '.join(P.ENTRY_CHOICES)} "
+                     f"(or blank for unknown)")
+
+
+def _num(q, k, lo, hi, default=None, integer=False):
+    """A finite number in [lo, hi], or `default` when blank."""
+    v = _text(q, k)
+    if not v:
+        return default
+    try:
+        x = int(v) if integer else float(v)
+    except ValueError:
+        raise ValueError(f"{k} {v!r} is not a{'n integer' if integer else ' number'}")
+    if not math.isfinite(x):
+        raise ValueError(f"{k} {v!r} is not a finite number")
+    if not lo <= x <= hi:
+        raise ValueError(f"{k} {v} is outside {lo:g}..{hi:g}")
+    return x
 
 
 def api_meta(_q):
@@ -248,17 +402,42 @@ def api_meta(_q):
         "data_end": end, "stale_days": gap,
         "ratings_age_days": P.ratings_age(b),
         "surfaces": sorted(P.SURFACES),
-        "venues": sorted({k.title() for k in V.VENUES if k not in V.ALIAS}),
+        # the tournament list: names that resolve to a logged event of the
+        # last two seasons (State._venue_list); /api/venue resolves any text
+        "venues": STATE.venue_list,
         "calibration": (None if P._FP.get("calibration_b") is None else
                         P._FP.get("calibration_b")),
         "calibration_measured": P._FP.get("calibration_b_measured"),
         "form_scale": P._FP.get("form_scale"),
         "dens_w": P._FP.get("dens_w"),
         "curves": sorted(P._FC.get("curves", {})),
+        # what the page's sentences about the curves quote (the qualifier
+        # and home sizes, the age curve's range), read from the fitted file
+        "curve_effects": P.curve_effects(),
         "feats_ready": STATE.feats is not None,
-        "venue_hints": STATE.venue_hints,
+        "odds_help": P.ODDS_HELP,
+        # the public copy (tools/build_site.py) sets price.STATIC: no
+        # command line behind it, and no news can be stored there
+        "static": P.STATIC,
         "headline": _headline(),
     }
+
+
+def api_venue(q):
+    """What a typed tournament resolves to: {ok, query, title, key, surface,
+    best_of, indoor, event_start, why}.
+
+    The SAME resolution the price path uses -- features.event_key, which
+    goes through venues.lookup_key and its aliases, over the logged events
+    -- so the surface and format the page sets are those of the event the
+    call is priced at, and "no record" is said only when the server has
+    none either.  `ok` is whether the text names anything the price uses
+    (a logged event, or a venue's weather and home country); surface,
+    best_of and event_start are the newest logged edition's, None when
+    there is none; `indoor` is the venue table's flag, None when no venue
+    resolves; `why` is one sentence for the page to show.
+    """
+    return STATE.venue(_text(q, "at"))
 
 
 def _headline():
@@ -270,11 +449,10 @@ def _headline():
                                 "scorable_matches", "refit_days", "carry_cap",
                                 "fitted_on", "elo_k", "elo_main_log_loss",
                                 "elo_k_main", "elo_margin_t")}
-    try:
-        with open(os.path.join(HERE, "data", "market_check.json")) as fh:
-            h["market"] = json.load(fh)
-    except (OSError, ValueError):
-        h["market"] = None
+    # the closing-line check, with each disagreement bucket's gap and share
+    # of the season's gap worked out by price.market_record, not the page
+    h["market"] = P.market_record(os.path.join(HERE, "data",
+                                               "market_check.json"))
     return h
 
 
@@ -290,13 +468,23 @@ def _ranks(rows):
             enumerate(sorted(rows, key=lambda r: -r["p_vs_avg"]), 1)}
 
 
+# the roster's sort keys: the field the page names, largest first, and names
+# A to Z.  (A tuple of names, not a table of functions: tools/build_site.py
+# pickles every module-level dict, and a lambda does not pickle.)
+ROSTER_SORTS = ("p_vs_avg", "serve", "ret", "pts", "matches", "form_sd",
+                "name")
+
+
 def api_players(q):
     """The roster, filtered and sorted.  All of it is already in memory."""
-    query = (q.get("q", [""])[0] or "").strip()
+    query = _text(q, "q")
     surface = _surface(q)
-    min_pts = float(q.get("min_pts", ["0"])[0] or 0)
-    sort = q.get("sort", ["p_vs_avg"])[0]
-    limit = int(q.get("limit", ["300"])[0])
+    min_pts = _num(q, "min_pts", 0, 1e7, default=0.0)
+    sort = _text(q, "sort") or "p_vs_avg"
+    if sort not in ROSTER_SORTS:
+        raise ValueError(f"sort {sort!r} is not one of: "
+                         f"{', '.join(ROSTER_SORTS)}")
+    limit = _num(q, "limit", 1, 5000, default=300, integer=True)
 
     if query:
         # a typed name searches EVERYONE: a filter that hides the player you
@@ -319,26 +507,29 @@ def api_players(q):
         rows = [r for r in rows if surface in r["surfaces"]]
     rank = _ranks(rows)
     rows = [dict(r, rank=rank[r["id"]]) for r in rows]
-    key = {"name": lambda r: r["name"],
-           "serve": lambda r: -r["serve"],
-           "ret": lambda r: -r["ret"],
-           "pts": lambda r: -r["pts"],
-           "matches": lambda r: -r["matches"],
-           "form_sd": lambda r: -r["form_sd"],
-           "p_vs_avg": lambda r: -r["p_vs_avg"]}.get(sort)
-    if key:
-        rows = sorted(rows, key=key)
+    rows = sorted(rows, key=(lambda r: r["name"]) if sort == "name"
+                  else (lambda r: -r[sort]))
     return {"n": len(rows), "rows": rows[:limit]}
 
 
 def api_player(q):
-    """One player in full: ratings, surface splits, current run, last matches."""
-    pid = q.get("id", [""])[0]
+    """One player in full: ratings, surface splits, the workload and curve
+    terms a price would use for them now, last matches.
+
+    The workload is asked exactly as the call asks it for this player
+    (price.curve_adjustment): the tournament, the round, the entry code the
+    page has for them and the surface.  Until 2026-12-12 the card took the
+    tournament only, so with a round or an entry code set it explained a
+    different curve adjustment from the call's (#39)."""
+    pid = _text(q, "id")
     if pid not in STATE.book.names:
         return {"error": f"unknown player id {pid!r}"}
     b = STATE.book
     base = next((r for r in STATE.roster if r["id"] == pid), None)
-    tournament = (q.get("at", [""])[0] or "").strip() or None
+    tournament = _text(q, "at") or None
+    rnd = _round(q)
+    entry = _entry(q, "entry")
+    surface = _surface(q)
 
     surfaces = []
     for surf, e in sorted(b.surface.get(pid, {}).items(),
@@ -349,20 +540,26 @@ def api_player(q):
             "d_serve": e["d_serve"], "d_ret": e["d_ret"],
             "w_serve": e["w_serve"], "w_ret": e["w_ret"],
             # the same reference number the roster ranks on, on this surface
-            "p_vs_avg": win_prob(sv, P.tour_avg(surf) - (rt - (1 - P.tour_avg(surf))),
-                                 3, form_sd=b.form_sd(pid),
-                                 form_sd_b=b.tour_form_sd),
+            "p_vs_avg": P.vs_tour_average(b, pid, surf, 3),
             "tour_avg": P.tour_avg(surf),
         })
 
-    work = F.live_workload(pid, b.asof, tournament)
+    # the log, entry code and event start exactly as curve_adjustment reads
+    # them for this player (price.workload_inputs: every window anchored at
+    # the event's start, the round's cap on the event's rows)
+    log, codes, start = P.workload_inputs(pid, pid, b.asof, tournament, rnd,
+                                          b.live, (entry, entry))
+    work = F.live_workload(pid, b.asof, tournament, matches=log,
+                           entry=codes[0], surface=surface, rnd=rnd,
+                           live=b.live, start=start)
     work["curve_adj"] = P.player_curve_adj(work)
 
     out = dict(base or {}, surface_splits=surfaces, workload=work,
-               tournament=tournament, recent=None,
+               tournament=tournament, round=rnd, entry=entry, recent=None,
                recent_ready=STATE.feats is not None)
     if STATE.feats is not None:
-        out["recent"] = _recent(pid, int(q.get("recent", ["12"])[0]))
+        out["recent"] = _recent(pid, _num(q, "recent", 1, 200, default=12,
+                                          integer=True))
     return out
 
 
@@ -399,18 +596,17 @@ def _conditions(q, day):
     """Air density for this request, from a tournament or from raw numbers.
     Priced on STATE.book, which is live: a running event that started after
     its day takes its first day's weather, as event_context banks it."""
-    tournament = (q.get("at", [""])[0] or "").strip() or None
-    def num(k):
-        v = (q.get(k, [""])[0] or "").strip()
-        return float(v) if v else None
+    tournament = _text(q, "at") or None
     return tournament, P.resolve_conditions(
-        tournament, day, temp_c=num("temp_c"), elevation_m=num("elevation_m"),
-        humidity=num("humidity"), indoor=P._truthy(q.get("indoor", [None])[0]),
+        tournament, day, temp_c=_num(q, "temp_c", -40, 60),
+        elevation_m=_num(q, "elevation_m", -500, 6000),
+        humidity=_num(q, "humidity", 0, 100),
+        indoor=P._truthy(q.get("indoor", [None])[0]),
         live=STATE.book.live)
 
 
 def _pair(q):
-    a, b = q.get("a", [""])[0], q.get("b", [""])[0]
+    a, b = _text(q, "a"), _text(q, "b")
     if a not in STATE.book.names or b not in STATE.book.names:
         raise ValueError("pick two players")
     if a == b:
@@ -418,11 +614,26 @@ def _pair(q):
     return a, b
 
 
-def api_price(q):
+def _live(book, a_id, b_id, tournament, rnd, entry=None, surface=None,
+          curves=True):
+    """price.live_inputs, with "not playing" news as the page's 400."""
+    try:
+        return P.live_inputs(book, a_id, b_id, tournament, rnd, entry=entry,
+                             surface=surface, use_curves=curves)
+    except P.Unavailable as e:
+        raise ValueError(f"the news on file says {e} is not playing. "
+                         f"Clear it on the Player tab if that is stale.")
+
+
+def api_price(q, log=False):
+    """The call.  A GET renders it and writes nothing: the page asks again
+    on every change of a control.  `log` is post_record's, the page's
+    "record this price" -- the one way the app adds a price that used news
+    to the news log (price.report, news.log_applied)."""
     a_id, b_id = _pair(q)
     surface = _surface(q)
-    best_of = int(q.get("best_of", ["3"])[0])
-    curves = q.get("curves", ["1"])[0] != "0"
+    best_of = _best_of(q)
+    curves = _text(q, "curves") != "0"
     book = STATE.book
     tournament, (dens, dens_why) = _conditions(q, book.asof)
 
@@ -432,34 +643,28 @@ def api_price(q):
     # one there is the main draw, as build() reads it), and is unknown --
     # never guessed -- before his first match there
     # (price.workload_inputs)
-    entry = tuple((q.get(k, [""])[0].strip() or None)
-                  for k in ("entry_a", "entry_b"))
+    entry = (_entry(q, "entry_a"), _entry(q, "entry_b"))
     # the round being priced, read by price.normalise_round (an unknown
     # spelling is a 400): "" works the stage out (features.group_match),
     # "RR" is a group match, "KO" a knockout one whose round is not given,
     # and an exact round (R128 ... F, BR) banks only the rounds before it
     # and says whether a player with no logged match here has played one
     # already (features.round_says_played)
-    rnd = q.get("round", [""])[0].strip().upper() or None
-    cadj, detail = (P.curve_adjustment(a_id, b_id, book.asof, tournament,
-                                       entry=entry, surface=surface, rnd=rnd)
-                    if curves else (0.0, None))
-    ev, base, ev_why = P.event_context(book, a_id, b_id, book.asof,
-                                       tournament, rnd=rnd)
-    try:
-        nws, ndet = P.news_adjust(book, a_id, b_id, book.asof)
-    except P.Unavailable as e:
-        raise ValueError(f"the news on file says {e} is not playing. "
-                         f"Clear it on the Player tab if that is stale.")
+    rnd = _round(q)
+    li = _live(book, a_id, b_id, tournament, rnd, entry, surface, curves)
+    cadj, detail = li["cadj"], li["detail"]
+    ev, base, ev_why = li["ev"], li["base"], li["ev_why"]
+    nws, ndet = li["nws"], li["ndet"]
     r = P.price(base, a_id, b_id, surface, best_of, dens=dens, curve_adj=cadj,
                 ev=ev, nws=nws)
 
     # the canonical rendering, produced by the same function the CLI calls --
     # if the panels above it ever drift, this is where you see it
     buf = io.StringIO()
-    P.report(book, a, b, surface, best_of, out=buf, dens=dens,
-             dens_why=dens_why, tournament=tournament, use_curves=curves,
-             entry=entry, rnd=rnd)
+    rep = P.report(book, a, b, surface, best_of, out=buf, dens=dens,
+                   dens_why=dens_why, tournament=tournament,
+                   use_curves=curves, entry=entry, rnd=rnd, inputs=li,
+                   source="app", log=log)
 
     def side(cand, tup, form):
         sv, rt, n, w, ns = tup
@@ -475,8 +680,10 @@ def api_price(q):
         "tour_avg": r["tour_avg"],
         "dens": r["dens"], "dens_shift": r["dens_shift"], "dens_why": dens_why,
         "curve_adj": r["curve_adj"], "curve_dp": r["curve_dp"],
+        "curve_logit": P.curve_logit(r["curve_adj"]),
         "curves_on": curves,
         "surface": surface, "best_of": best_of, "tournament": tournament,
+        "round": rnd,
         "asof": str(P.asof_date(book)),
         "calibration": r["cal_b"],
         "calibration_measured": P._FP.get("calibration_b_measured"),
@@ -484,9 +691,14 @@ def api_price(q):
     }
     if detail:
         wa, wb, adj_a, adj_b = detail
+        # not the games won and sets lost at the event: no shipped curve
+        # reads them since the event curves were dropped, and the page
+        # listed them among the curve inputs (#106)
+        keep = lambda w: {k: v for k, v in w.items()
+                          if k not in ("event_gwp", "event_sets_lost")}
         out["curve_detail"] = [
-            dict(wa, name=a["name"], adj=adj_a),
-            dict(wb, name=b["name"], adj=adj_b),
+            dict(keep(wa), name=a["name"], adj=adj_a),
+            dict(keep(wb), name=b["name"], adj=adj_b),
         ]
     if ndet:
         out["news"] = [dict(v, id=k, d_serve=nws[k]["d_serve"],
@@ -505,16 +717,27 @@ def api_price(q):
         out["stage_serve"] = list(r["stage_serve"])
     out["confidence"] = _confidence(r, detail, a_id, b_id, book.asof,
                                     tournament, rnd)
-    # a bookmaker's odds, if typed: compared with the call, never used in it
-    mk = P.market_view(r["p_a"], q.get("odds_a", [""])[0], q.get("odds_b", [""])[0])
+    # a bookmaker's odds, if typed: compared with the call, never used in it.
+    # Odds that cannot be used say why (market_error) and which side's text
+    # is at fault (market_bad) instead of vanishing; one side typed and the
+    # other still blank is a hint (market_hint), not an error
+    mk, why, bad = P.market_view(r["p_a"], _text(q, "odds_a"),
+                                 _text(q, "odds_b"))
     if mk:
         out["market"] = mk
+    elif why and bad:
+        out["market_error"] = why
+        out["market_bad"] = list(bad)
+    elif why:
+        out["market_hint"] = why
     st = STATE.staleness
     if st:
         out["stale"] = {"end": st[0], "days": st[1]}
     age = P.ratings_age(book)
     if age:
         out["ratings_age"] = {"asof": str(P.asof_date(book)), "days": age}
+    if log:
+        out["news_logged"] = bool(rep and rep.get("news_logged"))
     return out
 
 
@@ -555,25 +778,36 @@ def api_sim(q):
     so the corrected mean is the number to read -- but the raw simulation is
     shown beside it because the gap between them IS the correction, and
     hiding it would make a fitted adjustment look like a fact.
+
+    Priced from the call's own inputs (price.live_inputs): the ratings from
+    before a running event plus its matches so far, the round and the news
+    -- all but the residual curves.  So `p_exact` is the Price tab's p_raw
+    with the curves off, and news that says a player is not playing stops
+    this tab as it stops that one.
     """
     import simulate as S
     import fastgames as FG
 
     a_id, b_id = _pair(q)
     surface = _surface(q)
-    best_of = int(q.get("best_of", ["3"])[0])
-    n = max(2000, min(60000, int(q.get("n", ["20000"])[0])))
+    best_of = _best_of(q)
+    n = max(2000, min(60000, _num(q, "n", 1, 10**6, default=20000,
+                                  integer=True)))
     book = STATE.book
-    _tournament, (dens, dens_why) = _conditions(q, book.asof)
+    tournament, (dens, dens_why) = _conditions(q, book.asof)
+    rnd = _round(q)
 
     a, b = _cand(a_id), _cand(b_id)
-    r = P.price(book, a_id, b_id, surface, best_of, dens=dens)
+    li = _live(book, a_id, b_id, tournament, rnd, surface=surface,
+               curves=False)
+    r = P.price(li["base"], a_id, b_id, surface, best_of, dens=dens,
+                ev=li["ev"], nws=li["nws"])
     fa, fb = r["form"]
     s = S.simulate(r["pa_serve"], r["pb_serve"], best_of, n, form=(fa, fb))
 
     buf = io.StringIO()
     S.report(book, a, b, surface, best_of, n=n, dens=dens, dens_why=dens_why,
-             out=buf)
+             out=buf, tournament=tournament, rnd=rnd, inputs=li)
 
     corrected = FG.expected_form(r["pa_serve"], r["pb_serve"], best_of, fa, fb)
     dist = FG.dist_form(r["pa_serve"], r["pb_serve"], best_of, fa, fb)
@@ -601,6 +835,10 @@ def api_sim(q):
                         "who": a["name"] if x > y else b["name"]}
                        for (x, y), c in s["scorelines"].most_common(8)],
         "curves_note": bool(P._FC.get("curves")),
+        "tournament": tournament,
+        "event_base": (str(P.asof_date(li["base"]))
+                       if li["base"] is not book else None),
+        "news": bool(li["nws"]),
         "text": buf.getvalue(),
     }
 
@@ -608,7 +846,7 @@ def api_sim(q):
 def api_news(q):
     """The prompt to paste into an assistant, plus whatever is on file."""
     import news as N
-    pid = q.get("id", [""])[0]
+    pid = _text(q, "id")
     if pid not in STATE.book.names:
         return {"error": f"unknown player id {pid!r}"}
     name = STATE.book.names[pid]
@@ -626,7 +864,13 @@ def api_news(q):
     return {"id": pid, "name": name,
             "prompt": N.prompt_for(name, str(P.asof_date(STATE.book))),
             "report": rec, "effect": detail,
-            "severity_scale": N.SEVERITY, "sourcing": N.SOURCING}
+            "severity_scale": N.SEVERITY, "sourcing": N.SOURCING,
+            # the public copy stores nothing (its POST answers 405), so the
+            # page shows the panel without its form there
+            "read_only": P.STATIC,
+            "read_only_why": ("This public copy is read-only: reports can "
+                              "only be stored in the app on its owner's "
+                              "computer." if P.STATIC else None)}
 
 
 def post_news(body):
@@ -656,6 +900,34 @@ def post_news(body):
     return {"ok": True, "stored": stored}
 
 
+def post_record(body):
+    """The page's "record this price": the call it shows -- the same
+    fields /api/price takes, as JSON -- priced again and written to the
+    news log with the price before the news and the conditions
+    (news.log_applied).  Only a price that applied news has anything to
+    record.  The app's only other write is POST /api/news; a GET writes
+    nothing (#41, #73)."""
+    q = {}
+    for k, v in body.items():
+        if k == "token" or v is None:
+            continue
+        if isinstance(v, bool):
+            v = int(v)
+        if not isinstance(v, (str, int, float)):
+            raise ValueError(f"{k} must be text or a number")
+        q[k] = [str(v)]
+    out = api_price(q, log=True)
+    if not out.get("news"):
+        raise ValueError("no news on file applies to this match, so there "
+                         "is nothing to record")
+    if not out["news_logged"]:
+        raise OSError("the news log (data/news_applied.jsonl) could not be "
+                      "written")
+    return {"ok": True, "logged": True, "a": out["a"]["name"],
+            "b": out["b"]["name"], "p_a": out["p_a"],
+            "news": [n["name"] for n in out["news"]]}
+
+
 def api_variables(_q):
     """What the model accepts, and what it actually does with it."""
     return {"rows": [{"name": k, "status": v[0], "note": v[1]}
@@ -670,13 +942,43 @@ ROUTES = {
     "/api/sim": api_sim,
     "/api/variables": api_variables,
     "/api/news": api_news,
+    "/api/venue": api_venue,
 }
 
-POST_ROUTES = {"/api/news": post_news}
+POST_ROUTES = {"/api/news": post_news, "/api/record": post_record}
+
+# The writes.  A browser lets any website POST to 127.0.0.1 -- a form, or
+# a fetch with a text/plain body, needs no preflight -- and a page on a
+# domain that re-resolves to 127.0.0.1 talks to this server as itself (DNS
+# rebinding).  So every request must name this server's own address in
+# Host, and a POST must also come from this server's own origin, as JSON,
+# carrying TOKEN: the page reads it from the <meta name="tennis-token">
+# tag in its own HTML (send it as the X-Tennis-Token header), and the same
+# value rides in a SameSite=Strict cookie set with the page, which a
+# cross-site request never carries (#33, #72).  A new one every run.
+TOKEN = secrets.token_urlsafe(24)
+TOKEN_HEADER = "X-Tennis-Token"
+
+
+def _local_hosts(port):
+    """The Host values this server answers to: its own loopback names."""
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    if port == 80:
+        hosts |= {"127.0.0.1", "localhost", "[::1]"}
+    return hosts
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
         ".css": "text/css", ".svg": "image/svg+xml",
         ".ico": "image/x-icon", ".json": "application/json"}
+
+
+MAX_POST = 1_000_000     # bytes; a news report is a few kilobytes
+
+
+def _cookie_name(port):
+    # per port: cookies are not port-scoped, and a second copy of the app
+    # on another port must not overwrite this one's
+    return f"tennis_token_{port}"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -686,7 +988,7 @@ class Handler(BaseHTTPRequestHandler):
         if "--verbose" in sys.argv:
             sys.stderr.write("  %s\n" % (fmt % args))
 
-    def _send(self, code, body, ctype="application/json"):
+    def _send(self, code, body, ctype="application/json", headers=()):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
@@ -695,18 +997,84 @@ class Handler(BaseHTTPRequestHandler):
         # a local viewer that caches its own HTML is a viewer that shows you
         # yesterday's page after you edit it
         self.send_header("Cache-Control", "no-store")
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
+    def _port(self):
+        return self.server.server_address[1]
+
+    def _host_ok(self):
+        """Refuse a request addressed to any name but this server's own --
+        what a DNS-rebinding page sends -- with 421."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host in _local_hosts(self._port()):
+            return True
+        self._send(421, json.dumps(
+            {"error": f"this server answers to 127.0.0.1:{self._port()} "
+                      f"(or localhost), not {host or 'no Host'!r}"}))
+        return False
+
+    def _post_refusal(self, body):
+        """(status, why) when a POST did not come from this server's page,
+        else None.  See TOKEN."""
+        own = {"http://" + h for h in _local_hosts(self._port())}
+        origin = self.headers.get("Origin")
+        referer = self.headers.get("Referer")
+        if origin is not None:
+            if origin.strip().lower() not in own:
+                return 403, f"a POST from {origin!r} is refused: cross-origin"
+        elif referer:
+            r = urlparse(referer)
+            if f"{r.scheme}://{r.netloc}".lower() not in own:
+                return 403, "a POST from another site is refused"
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie") or "")
+        except Exception:                                      # noqa: BLE001
+            pass
+        tok = (self.headers.get(TOKEN_HEADER)
+               or (body.get("token") if isinstance(body, dict) else None)
+               or (cookie[_cookie_name(self._port())].value
+                   if _cookie_name(self._port()) in cookie else None))
+        if not (isinstance(tok, str)
+                and secrets.compare_digest(tok.encode(), TOKEN.encode())):
+            return 403, (f"a POST must carry this run's token ({TOKEN_HEADER} "
+                         f"header, from the page's <meta name=\"tennis-token"
+                         f"\">): reload the page")
+        return None
+
     def do_POST(self):
+        if not self._host_ok():
+            return
         u = urlparse(self.path)
         fn = POST_ROUTES.get(unquote(u.path))
         if fn is None:
             self._send(404, json.dumps({"error": "not found"}))
             return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0]
+        if ctype.strip().lower() != "application/json":
+            # a form or a text/plain fetch -- the two kinds a foreign page
+            # can send without asking -- never reaches a route
+            self._send(415, json.dumps(
+                {"error": "a POST body must be JSON (Content-Type: "
+                          "application/json)"}))
+            return
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= n <= MAX_POST:
+                raise ValueError(f"a POST body is limited to {MAX_POST:,} "
+                                 f"bytes")
             body = json.loads(self.rfile.read(n) or b"{}")
+            bad = self._post_refusal(body)
+            if bad:
+                self._send(bad[0], json.dumps({"error": bad[1]}))
+                return
+            if not isinstance(body, dict):
+                # [1, 2] or "x" is JSON too, and the routes read fields:
+                # it was a 500 with a traceback
+                raise ValueError("a POST body must be a JSON object")
             self._send(200, json.dumps(fn(body), default=float))
         except ValueError as e:
             self._send(400, json.dumps({"error": str(e)}))
@@ -715,6 +1083,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(500, json.dumps({"error": f"{type(e).__name__}: {e}"}))
 
     def do_GET(self):
+        if not self._host_ok():
+            return
         u = urlparse(self.path)
         path = unquote(u.path)
         if path in ROUTES:
@@ -737,8 +1107,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain")
             return
         with open(full, "rb") as fh:
-            self._send(200, fh.read(),
-                       MIME.get(os.path.splitext(full)[1], "text/plain"))
+            data = fh.read()
+        headers = ()
+        if rel == "index.html":
+            # the page carries this run's token (see TOKEN): in its HTML for
+            # the script to send, and in a cookie no other site can send
+            data = data.replace(
+                b"</head>", b'<meta name="tennis-token" content="'
+                + TOKEN.encode() + b'">\n</head>', 1)
+            headers = (("Set-Cookie", f"{_cookie_name(self._port())}={TOKEN}; "
+                                      f"Path=/; SameSite=Strict; HttpOnly"),)
+        self._send(200, data, MIME.get(os.path.splitext(full)[1], "text/plain"),
+                   headers)
 
 
 def main():

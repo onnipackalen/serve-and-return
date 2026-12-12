@@ -240,7 +240,10 @@ def _gate():
         return bad
     w = json.load(open(path))
     names, form, den = w["names"], w["form"], w["overall"]["den"]
-    prom = lambda p: form.get(p, {}).get("matches", 0) * 1000.0 + den.get(p, 0)
+    # the tie-break the app and the CLI rank with (price.Book.prominence),
+    # not a copy of it, which would go on passing whatever the real one did
+    from price import name_prominence, ACTIVE_PTS
+    prom = lambda p: name_prominence(form, den, p)
     real = 0
     for typed, want, _ in _CASES:
         c = search(names, typed, prom)
@@ -252,6 +255,30 @@ def _gate():
             real += 1
     print(f"  {real}/{len(_CASES)} name cases pass against "
           f"{len(names):,} real players")
+    # a bare surname must never hand an established player's name to a
+    # retired or thin namesake: "Bellucci" gave Thomaz (retired 2023, 11
+    # points) instead of Mattia (3,009) until 2026-12-12
+    strong = [p for p in names if den.get(p, 0) >= 1500]
+    surnames = {}
+    for p, n in names.items():
+        surnames.setdefault(parts(n)[2], []).append(p)
+    lost = []
+    for p in strong:
+        group = surnames[parts(names[p])[2]]
+        if len(group) < 2:
+            continue                 # nobody to lose it to
+        # the namesakes only: the full table costs 0.1 s a search, and only
+        # a full name equal to the surname could outrank the surname tier
+        c = search({q: names[q] for q in group}, parts(names[p])[2], prom,
+                   limit=1)
+        if c and c[0]["id"] != p and den.get(c[0]["id"], 0) < ACTIVE_PTS:
+            lost.append(f"{parts(names[p])[2]!r} -> {c[0]['name']} "
+                        f"({den.get(c[0]['id'], 0):,.0f} pts), not {names[p]}")
+    for x in lost:
+        print(f"  FAIL  (real) {x}")
+    bad += len(lost)
+    print(f"  {len(strong) - len(lost)}/{len(strong)} players with 1,500+ "
+          f"points keep their bare surname from inactive namesakes")
     return bad
 
 

@@ -14,26 +14,30 @@
   <div id="meta" class="meta">loading…</div>
   <div class="help">type a name, press <kbd>↵</kbd>, twice — the call appears</div>
 </header>
+<!-- what a screen reader hears when the call changes (app.js, announce) -->
+<div id="live" class="sr" role="status" aria-live="polite"></div>
 
 <main>
   <!-- ------------------------------------------------------ the roster -->
-  <aside id="roster">
+  <aside id="roster" aria-label="player index">
     <div class="controls">
-      <input id="q" type="search" placeholder="type a surname, ↵ picks it" autocomplete="off" autofocus>
+      <input id="q" type="search" placeholder="type a surname, ↵ picks it" autocomplete="off" autofocus
+             role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="roster-list"
+             aria-label="find a player: type a surname, ↵ picks the highlighted one, ↑↓ chooses another">
       <div class="row">
-        <select id="surface-filter" title="only players with a rating on this surface">
+        <select id="surface-filter" title="only players with a rating on this surface" aria-label="list only players rated on a surface">
           <option value="">any surface</option>
           <option value="hard">hard</option>
           <option value="clay">clay</option>
           <option value="grass">grass</option>
           <option value="carpet">carpet</option>
         </select>
-        <select id="min-pts" title="recency-weighted service points behind the rating">
+        <select id="min-pts" title="recency-weighted service points behind the rating" aria-label="list players with at least this much data">
           <option value="1500">1500+ pts</option>
           <option value="500">500+ pts</option>
           <option value="0">everyone</option>
         </select>
-        <select id="sort">
+        <select id="sort" title="how the list is ordered" aria-label="order the list">
           <option value="p_vs_avg">by rating</option>
           <option value="serve">by serve</option>
           <option value="ret">by return</option>
@@ -44,7 +48,7 @@
       </div>
     </div>
     <div id="roster-count" class="count"></div>
-    <ol id="roster-list"></ol>
+    <ol id="roster-list" role="listbox" aria-label="players"></ol>
     <button id="untuck" class="untuck" hidden>change players</button>
   </aside>
 
@@ -54,9 +58,9 @@
     <div id="slots">
       <button class="slot" id="slot-a" data-slot="a"><span class="tag">A</span><span class="who">nobody yet</span></button>
       <div class="vs">
-        <button id="swap" title="swap sides">⇄</button>
+        <button id="swap" title="swap sides" aria-label="swap sides: the entry codes and odds go with the players">⇄</button>
         <span>vs</span>
-        <button id="clear" title="clear both">✕</button>
+        <button id="clear" title="clear both" aria-label="clear both players">✕</button>
       </div>
       <button class="slot" id="slot-b" data-slot="b"><span class="tag">B</span><span class="who">nobody yet</span></button>
     </div>
@@ -64,7 +68,7 @@
     <div id="conditions" class="controls">
       <div class="grp">
         <label>tournament
-          <input id="at" list="venues" placeholder="optional — sets surface and format" autocomplete="off">
+          <input id="at" list="venues" placeholder="optional — sets surface and format" autocomplete="off" aria-describedby="venue-note">
           <datalist id="venues"></datalist>
         </label>
         <label>surface
@@ -80,7 +84,7 @@
           <select id="best-of"><option value="3">best of 3</option><option value="5">best of 5</option></select>
         </label>
         <label>round
-          <select id="round" title="the round being priced. A round-robin group match is priced without its group's other results, as the walk-forward prices it; a knockout match banks the rounds played there before it. The exact round also tells a player's first match there from a later one while the week's results are not in yet; auto reads the stage off the matches already played there">
+          <select id="round" title="the round being priced. A round-robin group match is priced without its group's other results, as the walk-forward prices it; a knockout match banks the rounds played there before it. The exact round also tells a player's first match there from a later one while the week's results are not in yet; auto reads the stage off the matches already played there. Back to auto when the tournament changes">
             <option value="">auto</option>
             <option value="RR">group (round robin)</option>
             <option value="KO">knockout, round unknown</option>
@@ -123,28 +127,31 @@
       </div>
       <div class="grp">
         <label>bookmaker odds A
-          <input id="odds-a" type="number" step="0.01" min="1.01" placeholder="e.g. 1.65" title="decimal odds — compared with the call, never used in it">
+          <input id="odds-a" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. 1.65" aria-describedby="odds-note"
+                 title="decimal (1.65), American with the sign (-150) or fractional (5/2) — compared with the call, never used in it">
         </label>
         <label>bookmaker odds B
-          <input id="odds-b" type="number" step="0.01" min="1.01" placeholder="e.g. 2.30" title="decimal odds — compared with the call, never used in it">
+          <input id="odds-b" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. 2.30" aria-describedby="odds-note"
+                 title="decimal (2.30), American with the sign (+130) or fractional (13/10) — compared with the call, never used in it">
         </label>
-        <label class="check"><input id="curves" type="checkbox" checked> form/run curves</label>
+        <label class="check"><input id="curves" type="checkbox" checked> residual curves</label>
+        <div id="odds-note" class="onote" role="status"></div>
       </div>
-      <div id="venue-note" class="vnote"></div>
+      <div id="venue-note" class="vnote" role="status"></div>
     </div>
 
-    <nav id="tabs">
-      <button data-tab="price" class="on">the call</button>
-      <button data-tab="totals">games</button>
-      <button data-tab="player">the player</button>
-      <button data-tab="about">the model</button>
+    <nav id="tabs" role="tablist" aria-label="views">
+      <button role="tab" id="tb-price" data-tab="price" class="on" aria-selected="true" aria-controls="tab-price">the call</button>
+      <button role="tab" id="tb-totals" data-tab="totals" aria-selected="false" aria-controls="tab-totals" tabindex="-1">games</button>
+      <button role="tab" id="tb-player" data-tab="player" aria-selected="false" aria-controls="tab-player" tabindex="-1">the player</button>
+      <button role="tab" id="tb-about" data-tab="about" aria-selected="false" aria-controls="tab-about" tabindex="-1">the model</button>
     </nav>
 
     <div id="panels">
-      <div class="panel on" id="tab-price"><div class="empty">loading…</div></div>
-      <div class="panel" id="tab-totals"><div class="empty">Two players, from the index on the left.</div></div>
-      <div class="panel" id="tab-player"><div class="empty">Pick a name on the left.</div></div>
-      <div class="panel" id="tab-about"><div class="empty">loading…</div></div>
+      <div class="panel on" id="tab-price" role="tabpanel" aria-labelledby="tb-price"><div class="empty">loading…</div></div>
+      <div class="panel" id="tab-totals" role="tabpanel" aria-labelledby="tb-totals"><div class="empty">Two players, from the index on the left.</div></div>
+      <div class="panel" id="tab-player" role="tabpanel" aria-labelledby="tb-player"><div class="empty">Pick a name on the left.</div></div>
+      <div class="panel" id="tab-about" role="tabpanel" aria-labelledby="tb-about"><div class="empty">loading…</div></div>
     </div>
 
   </section>

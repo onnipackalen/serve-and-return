@@ -26,6 +26,7 @@ data/player_traits.json
 data/market_check.json
 data/news.json
 data/news_applied.jsonl
+data/news_applied.jsonl.tmp
 tools/residuals.json
 tools/odds/disagree_cache.json
 

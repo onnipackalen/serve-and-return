@@ -188,9 +188,18 @@ def lookup_key(name):
 # calls the season finale "Tour Finals"; typing "Turin" resolved to its own
 # venue key, so it found no matches, carried an Italian home flag the fitted
 # rows never had, and fed the curves nothing (2026-12-10).  Aliases resolve
-# to the event's own key, and the app's venue list leaves them out.
+# to the event's own key; the app's tournament list offers the name the
+# match log uses for the event, whatever spellings resolve to it.
+#
+# "Next Gen Finals", as the log spells the 2024-25 editions, missed the
+# venue's own key on the space and became an event of its own: the page
+# offered "Nextgen Finals", which then found none of those matches (#17).
+# The town's own spelling, "'s-Hertogenbosch", keeps its apostrophe through
+# norm() (as "queen's club" must) and so missed "s hertogenbosch".
 ALIAS = {"turin": "tour finals", "nitto atp finals": "tour finals",
-         "atp finals": "tour finals"}
+         "atp finals": "tour finals", "next gen finals": "nextgen finals",
+         "'s hertogenbosch": "s hertogenbosch",
+         "den bosch": "s hertogenbosch"}
 
 
 def lookup(name):

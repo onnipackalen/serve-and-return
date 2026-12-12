@@ -77,10 +77,33 @@ def over_under(games, line):
 
 
 def report(book, a, b, surface=None, best_of=3, n=20000, dens=0.0,
-           dens_why=None, seed=0, out=sys.stdout):
+           dens_why=None, seed=0, out=sys.stdout, tournament=None, rnd=None,
+           inputs=None):
+    """Print one simulated matchup; returns the simulation, or None when the
+    news on file says a player is not playing.
+
+    Priced from the same inputs as the call (price.live_inputs): the
+    ratings from before a running event plus its matches so far, the round,
+    and the news -- everything but the residual curves, which are a
+    match-level shift the simulator cannot use.  `inputs` is live_inputs'
+    answer when the caller already has it (app.api_sim).
+    """
     p_ = lambda s="": print(s, file=out)
-    r = P.price(book, a["id"], b["id"], surface, best_of, dens=dens)
     an, bn = a["name"], b["name"]
+    if inputs is None:
+        try:
+            inputs = P.live_inputs(book, a["id"], b["id"], tournament, rnd,
+                                   surface=surface, use_curves=False)
+        except P.Unavailable as e:
+            p_(f"\n{an}  vs  {bn}")
+            p_("-" * 66)
+            p_(f"  NOT SIMULATED: the news on file says {e} is not playing.")
+            p_("  Clear it with  tennis.py news --clear "
+               f"{str(e).split()[-1]!r}  if that is stale.")
+            return None
+    base, ev, nws = inputs["base"], inputs["ev"], inputs["nws"]
+    r = P.price(base, a["id"], b["id"], surface, best_of, dens=dens, ev=ev,
+                nws=nws)
     fa, fb = r["form"]
 
     s = simulate(r["pa_serve"], r["pb_serve"], best_of, n, form=(fa, fb),
@@ -92,6 +115,12 @@ def report(book, a, b, surface=None, best_of=3, n=20000, dens=0.0,
        f"best of {best_of}   {n:,} simulations")
     if dens_why:
         p_(f"  conditions   {dens_why}")
+    if base is not book:
+        p_(f"  in-event     ratings as of {P.asof_date(base)}, before this "
+           f"event" + (", plus its matches so far" if ev else ""))
+    if nws:
+        p_("  news         the reports on file are in the serve numbers below"
+           " (see `price` for what they say)")
     p_(f"  serve p      {an}: {r['pa_serve']:.4f}   {bn}: {r['pb_serve']:.4f}")
     p_(f"  form_sd      {fa:.4f} / {fb:.4f}")
 
@@ -108,17 +137,23 @@ def report(book, a, b, surface=None, best_of=3, n=20000, dens=0.0,
     p_(f"    exact recursion {r['p_raw']:.4f}   diff {d:+.4f}  "
        f"({d/se:+.1f} sim SE, {flag})")
     if getattr(P, "_FC", {}).get("curves"):
-        p_("    note: the form/run curves `price` applies are NOT in this "
+        p_("    note: the residual curves `price` applies are NOT in this "
            "number.")
         p_("          They adjust P(win) directly, and there is no principled "
            "way to")
         p_("          push a match-level shift back into per-point serve "
            "probabilities,")
         p_("          which is all the simulator consumes. Totals below are "
-           "pre-curve.")
-    if r["cal_b"] and abs(r["p_a"] - r["p_raw"]) > 5e-5:
-        p_(f"    calibrated price {r['p_a']:.4f}  (slope {r['cal_b']:.3f}; "
+           "pre-curve;")
+        p_("          everything else -- event, round, news -- is in them.")
+    if r["cal_b"] and abs(r["p_cal"] - r["p_raw"]) > 5e-5:
+        p_(f"    calibrated price {r['p_cal']:.4f}  (slope {r['cal_b']:.3f}; "
            f"the simulator prices the model before this layer)")
+    ra, rb = r.get("retire", (0.0, 0.0))
+    if ra or rb:
+        p_(f"    retirement risk {an[:14]} {ra:.0%} / {bn[:14]} {rb:.0%}: "
+           f"the call is {r['p_a']:.4f}; a retirement is outside the point "
+           f"model, so it is not in these numbers")
 
     p_(f"\n  TOTAL GAMES")
     p_(f"    mean {s['mean_games']:.2f}   median {s['median_games']}   "
@@ -160,7 +195,13 @@ def main():
     ap.add_argument("--best-of", type=int, default=3, choices=[3, 5])
     ap.add_argument("--date", help="YYYY-MM-DD; uses only earlier matches")
     ap.add_argument("--at", metavar="TOURNAMENT",
-                    help="venue + cached weather -> air density")
+                    help="the event: its venue's cached weather (air "
+                         "density), and while it is running, the ratings "
+                         "from before it plus its matches so far, as "
+                         "`price --at` uses")
+    ap.add_argument("--round", type=P.round_arg, metavar="ROUND",
+                    help="the round being simulated, with --at, as `price "
+                         "--round` takes it: " + P.ROUND_HELP)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
 
@@ -201,9 +242,9 @@ def main():
         return 2
 
     dens, why = P.resolve_conditions(a.at, book.asof, live=book.live)
-    report(book, pa, pb, surface, best_of, a.n, dens=dens, dens_why=why,
-           seed=a.seed)
-    return 0
+    s = report(book, pa, pb, surface, best_of, a.n, dens=dens, dens_why=why,
+               seed=a.seed, tournament=a.at, rnd=a.round)
+    return 0 if s is not None else 1
 
 
 if __name__ == "__main__":

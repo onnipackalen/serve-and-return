@@ -79,7 +79,16 @@ input[type=search],input[type=text],input[type=number],input:not([type]),select{
 }
 input[type=search]{font:400 14px/1.4 var(--serif)}
 select{font:400 12px/1.4 var(--mono); color:var(--mute); cursor:pointer}
-input:focus,select:focus{outline:none; border-bottom:1px solid var(--mark)}
+/* focus that can be seen (2026-12-12): it used to be a 1px rule changing
+   colour.  A field takes a 2px mark and a tint; anything pressable, a ring */
+input:focus,select:focus{outline:none; border-bottom-color:var(--mark)}
+input:focus-visible,select:focus-visible{box-shadow:0 1px 0 var(--mark); background:var(--mark-soft)}
+button:focus-visible,summary:focus-visible,a:focus-visible,
+input[type=checkbox]:focus-visible{outline:2px solid var(--mark); outline-offset:2px}
+input[type=checkbox]:focus-visible{background:none; box-shadow:none}
+/* read by a screen reader, not shown */
+.sr{position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden;
+  clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; border:0}
 .count{padding:2px 14px 8px; font:400 11px var(--mono); color:var(--faint)}
 
 #roster-list{list-style:none; margin:0; padding:0 0 24px; overflow-y:auto; flex:1}
@@ -179,12 +188,17 @@ input:focus,select:focus{outline:none; border-bottom:1px solid var(--mark)}
 .bar i{display:block; height:100%}
 .bar .ba{background:var(--mark)} .bar .bb{background:var(--rule)}
 
+/* A's facts, then B's, each under the player's name.  Here the two sit side
+   by side ("dense" puts B's back at the top of their column); on a phone
+   they stack, each under its name (see the media query) */
 .bits{
-  display:grid; grid-template-columns:1fr 1fr; gap:0 28px;
+  display:grid; grid-template-columns:1fr 1fr; grid-auto-flow:row dense; gap:0 28px;
   font:400 12px/1.9 var(--mono); color:var(--mute); margin-bottom:4px;
 }
-.bits .b{text-align:right}
+.bits .a{grid-column:1}
+.bits .b{grid-column:2; text-align:right}
 .bits div{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.bits .hd{position:absolute; width:1px; height:1px; margin:-1px; clip:rect(0 0 0 0); clip-path:inset(50%)}
 
 h3{
   font:400 12px/1 var(--mono); color:var(--faint); letter-spacing:.08em;
@@ -314,9 +328,14 @@ kbd{
   padding-right:16px; border-right:1px solid var(--rule-soft);
 }
 #conditions .grp:last-of-type{border-right:none}
-#conditions input[type=number]{min-width:96px; font:400 12px/1.4 var(--mono)}
+#conditions input#odds-a,#conditions input#odds-b{min-width:96px; font:400 12px/1.4 var(--mono)}
 .vnote{flex-basis:100%; font:italic 11px/1.4 var(--serif); color:var(--mute); min-height:0}
-.vnote:empty{display:none}
+.vnote:empty,.onote:empty{display:none}
+.vnote.bad{color:var(--mark)}
+/* why the odds typed were not compared (the server's sentence, .bad), or
+   a hint to type the other side's */
+.onote{flex-basis:100%; font:italic 11px/1.4 var(--serif); color:var(--mute); max-width:62ch}
+.onote.bad{color:var(--mark)}
 
 .guide{max-width:62ch; padding:26px 0 10px}
 .guide ol{margin:0 0 18px; padding-left:22px; font:400 15px/1.7 var(--serif); color:var(--body)}
@@ -342,6 +361,10 @@ button.ghost:hover{border-color:var(--mark); color:var(--mark)}
 .verdict .band{font-size:11px}
 .verdict .copy{margin-left:auto}
 .verdict .copied{font:400 11px var(--mono); color:var(--mute)}
+/* "record this price", under what moved the number when news did */
+.record button{margin-right:8px}
+.record .recorded{font:400 11px var(--mono); color:var(--mute); margin-right:8px}
+.record .recorded:empty{margin-right:0}
 .market .v.agree{color:var(--ok)}
 
 .untuck{
@@ -369,8 +392,14 @@ button.ghost:hover{border-color:var(--mark); color:var(--mark)}
   #tabs button{margin-right:16px}
   .panel{padding:14px 14px 48px}
   .call .p{font-size:34px}
-  .bits{grid-template-columns:1fr; font-size:11.5px}
-  .bits .b{text-align:left}
+  .bits{grid-template-columns:1fr; grid-auto-flow:row; font-size:11.5px}
+  .bits .a,.bits .b{grid-column:auto; text-align:left}
+  .bits .hd{position:static; width:auto; height:auto; margin:6px 0 0; clip:auto; clip-path:none;
+    color:var(--ink); font-family:var(--serif); font-size:13px}
   .rows .r{grid-template-columns:110px 90px 1fr; gap:10px}
   table.kv td:first-child{width:auto; white-space:normal}
+  /* the widths set for a desktop row summed past a 375px screen, and the
+     notes were cut off at the right edge */
+  table.kv td.num{width:auto}
+  table.kv td.note{min-width:0}
 }

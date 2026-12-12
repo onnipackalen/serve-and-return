@@ -44,6 +44,12 @@ def boot():
     import price
     end = price._DATA_END[0] if price._DATA_END else None
     load.data_asof = price.data_asof = lambda *a, **k: end
+    # no command line behind this copy (the text says what is missing, not
+    # what to run), and nothing to store: /api/meta says static, /api/news
+    # read_only -- as tools/build_site.py asked its checked questions
+    price.STATIC = True
+    import news
+    news.log_applied = lambda row: False
     return json.dumps({"built": snap.get("built"), "players": len(app.STATE.book.names)})
 
 

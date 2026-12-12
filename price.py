@@ -200,7 +200,8 @@ _ROUND_ALIASES = {"FINAL": "F", "SEMI": "SF", "SEMIFINAL": "SF",
 _QUAL_ORDER = {"Q1": -4, "Q2": -3, "Q3": -2, "Q4": -1}
 ROUND_HELP = ("RR (group), R128, R64, R32, R16, QF, SF, F, BR (bronze), "
               "Q1-Q4 (qualifying), or KO (a knockout match, exact round "
-              "unknown); final, semi, quarter and group work too")
+              "unknown); final, semi, quarter and group work too; blank "
+              "works it out from the matches already played there")
 
 
 def normalise_round(text):
@@ -214,7 +215,12 @@ def normalise_round(text):
 
     Until 2026-12-12 an unknown spelling -- "final", " SF", R1, or the app's
     own KO on a dated price -- became cap 9 and banked every round at the
-    event, the priced match included, with no word of it.
+    event, the priced match included, with no word of it; and the CLIs and
+    the app read the round apart: "group" was silently a knockout match at
+    the CLI, 3 points from the group price at the Davis Cup Finals, while
+    the app refused it (#43).  price --round, sim --round (round_arg) and
+    the app's round= (app._round) now all come through here, so the three
+    accept the same words.
     """
     if text is None:
         return None
@@ -500,13 +506,11 @@ VARIABLES = {
     "surface":     ("LIVE", "surface-specific ratings, shrunk toward overall"),
     "best_of":     ("LIVE", "3 or 5 -- changes variance, favourite gains in Bo5"),
     "form_sd":     ("LIVE", "match-day ability spread; widens the distribution"),
+    # the sizes are filled in from fitted_curves.json below (_entry_note)
     "entry_a/b":   ("LIVE", "how each player got into the draw -- Q, WC, LL, "
-                            "PR, SE or main; qualifiers beat their price by "
-                            "about 3.5 points; lucky losers, wild cards, "
-                            "protected-ranking and special-exempt entrants "
-                            "are thin and within noise of main-draw. Known "
-                            "from a player's second match at an event; for "
-                            "the first it is asked (--entry-a/-b)"),
+                            "PR, SE or main. Known from a player's second "
+                            "match at an event; for the first it is asked "
+                            "(--entry-a/-b)"),
     "indoor":      ("LIVE", "closed roof zeroes every weather term"),
     "temp_c":      ("LIVE", "folds into air density with elevation + humidity"),
     "elevation_m": ("LIVE", "air density; symmetric, about 0.0001 nats on "
@@ -515,16 +519,19 @@ VARIABLES = {
     "wind_kph":    ("RECORDED", "M5 -- raises DFs, lowers 1st-serve %"),
     "roof_closed": ("RECORDED", "M5 -- if closed, weather terms must be zeroed"),
     "level":       ("RECORDED", "M2b -- G/M/A/D/F/C"),
-    "round":       ("LIVE",     "decides which of the event's logged matches "
-                                "the price sees -- the in-event update and "
-                                "the curve and band inputs. A group match "
-                                "(RR) sees none of its group (features."
+    "round":       ("LIVE",     "the stage at a running event (--round RR, "
+                                "KO, R32 ... F; blank works it out): decides "
+                                "which of the event's logged matches the "
+                                "price sees -- the in-event update and the "
+                                "curve and band inputs. A group match (RR) "
+                                "sees none of its group (features."
                                 "group_match); a knockout round sees the "
                                 "rounds before it. KO (exact round unknown) "
                                 "sees every logged round live and none on a "
-                                "dated price, which needs the exact round. "
-                                "As a covariate it cancels exactly: both "
-                                "players share it"),
+                                "dated price, which needs the exact round to "
+                                "bank the event at all. As a covariate it "
+                                "cancels to EXACTLY zero -- both players "
+                                "share the round"),
     "rest_days_a": ("RECORDED", "M6 -- 0-1 tired, 2-4 optimal, 14+ rusty"),
     "rest_days_b": ("RECORDED", "M6 -- same"),
     "minutes_a":   ("RECORDED", "M6 -- cumulative load this tournament"),
@@ -651,6 +658,32 @@ def _load_weights(day, path, dated, rebuild=False, verbose=False, note=None):
         return w
 
 
+ACTIVE_PTS = 500.0      # recency-weighted service points that make a player active
+
+
+def name_prominence(form, den, pid):
+    """How likely this is the player someone meant by a shared name: the
+    tie-break players.search applies inside a match tier.
+
+    Active players first, then the matches behind their form estimate (the
+    rating window, not a career), then recency-weighted service points
+    (`den`).  "Active" is ACTIVE_PTS of
+    those points: they decay with the 270-day half-life, so a player who has
+    stopped falls below it within a year or two, and a historical --date
+    Book judges activity as of its own day.  Points ALONE would hand
+    "Murray" to whichever Murray played last, and between two active
+    namesakes to the less established one ("Wu", "Harris").  Until
+    2026-12-12 there was no activity flag, so a bare "Bellucci" gave Thomaz
+    (retired 2023, 11 points) instead of Mattia (3,009), and Ymer, Gomez,
+    Smith and Arnaboldi went the same way (finding #32).  "Murray" is still
+    Andy: no other Murray is active.  One function, because the name gate
+    in players.py ranks with it too.
+    """
+    d = den.get(pid, 0.0)
+    return ((1e9 if d >= ACTIVE_PTS else 0.0)
+            + form.get(pid, {}).get("matches", 0) * 1000.0 + d)
+
+
 class Book:
     """Everything needed to price, loaded from weights.json.
 
@@ -751,14 +784,8 @@ class Book:
 
     def prominence(self, pid):
         """How likely this is the player someone meant, for tie-breaking.
-
-        Career matches first, recency-weighted service points as the
-        tiebreak.  Points alone decay with the 270-day half-life, which would
-        hand "Murray" to whichever Murray played most recently rather than to
-        Andy.
-        """
-        return (self.form.get(pid, {}).get("matches", 0) * 1000.0
-                + self.overall["den"].get(pid, 0.0))
+        See name_prominence."""
+        return name_prominence(self.form, self.overall["den"], pid)
 
     def candidates(self, query, limit=8):
         """Ranked matches for a typed name.  See players.search."""
@@ -961,6 +988,21 @@ def match_prob(pa, pb, best_of, fa, fb, dens=0.0, dens_w=None):
     return win_prob(pa, pb, best_of, form_sd=fa, form_sd_b=fb), pa, pb, shift, dw
 
 
+def calibrated(p_raw):
+    """(p, slope): the fitted calibration slope applied in log-odds, or
+    (p_raw, None) when there is none.  b == 1.0 is the identity transform,
+    i.e. calibration deliberately off: reporting it as "applied" made the
+    output claim a layer moved the number when it provably did nothing."""
+    b = _FP.get("calibration_b")
+    if b is not None and abs(b - 1.0) < 1e-9:
+        b = None
+    if not b:
+        return p_raw, None
+    z = math.log(min(max(p_raw, 1e-9), 1-1e-9) /
+                 (1 - min(max(p_raw, 1e-9), 1-1e-9)))
+    return 1.0 / (1.0 + math.exp(-b * z)), b
+
+
 def price(book, a_id, b_id, surface=None, best_of=3, form_scale=None,
           calibrate=True, dens=0.0, curve_adj=0.0, stages=None, ev=None,
           nws=None, dens_w=None):
@@ -1002,18 +1044,10 @@ def price(book, a_id, b_id, surface=None, best_of=3, form_scale=None,
     if curve_adj:
         z = math.log(min(max(p_raw, 1e-9), 1 - 1e-9) /
                      (1 - min(max(p_raw, 1e-9), 1 - 1e-9)))
-        p_raw = 1.0 / (1.0 + math.exp(-(z + 4.0 * CURVE_K * curve_adj)))
-    b = _FP.get("calibration_b")
-    # b == 1.0 is the identity transform, i.e. calibration deliberately off.
-    # Reporting it as "applied" made the output claim a layer moved the
-    # number when it provably did nothing.
-    if b is not None and abs(b - 1.0) < 1e-9:
-        b = None
-    p = p_raw
-    if calibrate and b:
-        z = math.log(min(max(p_raw, 1e-9), 1-1e-9) /
-                     (1 - min(max(p_raw, 1e-9), 1-1e-9)))
-        p = 1.0 / (1.0 + math.exp(-b * z))
+        p_raw = 1.0 / (1.0 + math.exp(-(z + curve_logit(curve_adj))))
+    p, b = calibrated(p_raw)
+    if not calibrate:
+        p = p_raw
     # retirement risk, folded in LAST: it is an event outside the point
     # model, not a residual of it, so the curves and the calibration slope
     # must not see it.  A retirement is a loss.
@@ -1034,36 +1068,256 @@ def price(book, a_id, b_id, surface=None, best_of=3, form_scale=None,
             "a": (sa, ra, na, wa, nsa), "b": (sb, rb, nb, wb, nsb)}
 
 
+def vs_tour_average(book, pid, surface=None, best_of=3):
+    """P(this player beats an opponent sitting exactly at the tour average,
+    on serve and on return): the app's roster rank and its "against a tour
+    average" figures, overall and per surface.
+
+    price()'s own arithmetic -- serve_probs' surface rule and clamp,
+    form_scale on BOTH sides' volatility, the recursion, the calibration --
+    with the opponent's ratings at the tour average and its volatility the
+    tour's.  Not price() with a pseudo-player: serve_probs falls back to the
+    overall ratings unless both players carry a surface weight, which a
+    pseudo-player never does, so every surface figure would silently be the
+    overall one.  Until 2026-12-12 the app ran a second formula without
+    form_scale or the clamp: 0.019 off on average at 1,500+ points, ranks
+    two places off on average and up to 14 (findings #34, #74).
+    """
+    sv, rt, _n, w, _ns = book.rating(pid, surface)
+    if surface and not w:
+        # serve_probs' rule: on the surface split, or on the overall rating
+        sv, rt, _n, w, _ns = book.rating(pid, None)
+    ta = tour_avg(surface) if (surface and w) else TOUR_AVG
+    scale = _FP.get("form_scale", 1.0)
+    p_raw, _pa, _pb, _shift, _dw = match_prob(
+        _clamp(sv), _clamp(ta - (rt - (1 - ta))), best_of,
+        book.form_sd(pid, scale), scaled_form_sd(None, scale, book.tour_form_sd))
+    return calibrated(p_raw)[0]
+
+
 # ----------------------------------------------------------- presentation
 
+ODDS_HELP = ("decimal odds for both players (1.65 and 2.30), American with "
+             "the sign (+150, -180) or fractional (5/2)")
+ODDS_MAX = 1000.0              # decimal; no book quotes a longer price
+MARGIN_RANGE = (-0.10, 0.30)   # overround a real two-way book can carry
+
+
+def parse_odds(v):
+    """(decimal odds, None), or (None, why) for one typed price.
+
+    Decimal is the default.  American odds carry their sign (+150 is 2.50,
+    -150 is 1.667): unsigned, 150 is a decimal 150.0, which the margin check
+    then rejects as two American prices missing their signs.  Fractional is
+    a/b (5/2 is 3.50).  A decimal comma is read as a point.
+    """
+    s = str(v if v is not None else "").strip().replace("\u2212", "-")
+    s = s.replace(",", ".").replace(" ", "")
+    if not s:
+        return None, "missing"
+    if "/" in s:
+        num, _, den = s.partition("/")
+        try:
+            n, d = float(num), float(den)
+        except ValueError:
+            return None, f"{s!r} is not a fraction like 5/2"
+        if not (math.isfinite(n) and math.isfinite(d)) or n <= 0 or d <= 0:
+            return None, f"{s!r} is not a fraction like 5/2"
+        o = 1.0 + n / d
+    elif s[0] in "+-":
+        try:
+            a = float(s)
+        except ValueError:
+            return None, f"{s!r} is not a number"
+        if not math.isfinite(a) or abs(a) < 100:
+            return None, (f"{s} is not American odds (those are +100 or more, "
+                          f"or -100 or less)")
+        o = 1.0 + a / 100.0 if a > 0 else 1.0 + 100.0 / -a
+    else:
+        try:
+            o = float(s)
+        except ValueError:
+            return None, f"{s!r} is not a number"
+        if not math.isfinite(o):
+            return None, f"{s!r} is not a number"
+        if o <= 1.0:
+            return None, (f"{s} is not above 1.00 (decimal odds include the "
+                          f"stake: evens is 2.00)")
+    if o > ODDS_MAX:
+        return None, f"{s} is longer than {ODDS_MAX:g} to 1"
+    return o, None
+
+
 def market_view(p_a, odds_a, odds_b):
-    """The model's price beside a bookmaker's two decimal odds.
+    """(comparison, why, bad) -- the model's price beside a bookmaker's two
+    odds.
 
     The margin is removed proportionally -- the same devig tools/odds/m4.py
     scores against -- so `edge_a` is the model minus the market's OPINION,
     in probability, and `overround` is the markup that was removed.  It is
     a comparison, not a stake: against Pinnacle closing the model has been
-    measured ~0.02 nats BEHIND, and all of that gap lives in confident
-    disagreement, so a large edge here is a question to look into, not
-    money.  None when the odds are missing or not odds.
+    measured ~0.02 nats BEHIND, most of it where the two disagree most, so
+    a large edge here is a question to look into, not money.
+
+    (None, None, ()) when no odds were typed.  When they cannot be used,
+    (None, why, bad): `why` says what is wrong and names the formats
+    accepted (ODDS_HELP), and `bad` the sides at fault -- each one whose
+    own text is not a price (not a number, not finite, 1.00 or below,
+    beyond ODDS_MAX), or both when the two together imply a margin outside
+    MARGIN_RANGE.  One side typed and the other still blank is not a
+    fault: (None, hint, ()), a hint to type the other.  Until 2026-12-12
+    rejected odds came back as plain None and the comparison vanished
+    without a word, while "+150" was read as decimal 150 and inf produced
+    an edge; the first fix then called half-typed odds an error and marked
+    both boxes invalid while the second was being typed.
     """
-    try:
-        oa, ob = float(odds_a), float(odds_b)
-    except (TypeError, ValueError):
-        return None
-    if not (oa > 1.0 and ob > 1.0):
-        return None
+    raw = [(odds_a if odds_a is not None else ""),
+           (odds_b if odds_b is not None else "")]
+    typed = [bool(str(x).strip()) for x in raw]
+    if not any(typed):
+        return None, None, ()
+    got = [parse_odds(x) for x in raw]
+    bad = [(k, why) for k, t, (o, why) in zip("AB", typed, got)
+           if t and o is None]
+    if bad:
+        return None, (f"odds not compared ("
+                      + "; ".join(f"{k}: {why}" for k, why in bad)
+                      + f"). Use {ODDS_HELP}."), tuple(k for k, _ in bad)
+    if not all(typed):
+        return None, (f"type {'AB'[typed.index(False)]}'s odds too, to "
+                      f"compare them with the call"), ()
+    oa, ob = got[0][0], got[1][0]
     qa, qb = 1.0 / oa, 1.0 / ob
+    margin = qa + qb - 1.0
+    if not MARGIN_RANGE[0] <= margin <= MARGIN_RANGE[1]:
+        # an unsigned 100 or more is a decimal price no book quotes on a
+        # tennis match, and exactly what American odds look like unsigned
+        bare = [str(x).strip() for x in raw
+                if str(x).strip()[:1] not in "+-\u2212" and "/" not in str(x)
+                and (parse_odds(x)[0] or 0) >= 100]
+        hint = ""
+        if margin < MARGIN_RANGE[0] and bare:
+            hint = (f" -- {' and '.join(bare)} look{'s' if len(bare) == 1 else ''}"
+                    f" like American odds without the sign (+150, -180)")
+        return None, (f"odds not compared: {oa:.4g} and {ob:.4g} imply a "
+                      f"{margin:+.0%} margin, and a real book carries "
+                      f"{MARGIN_RANGE[0]:+.0%} to {MARGIN_RANGE[1]:+.0%}{hint}. "
+                      f"Use {ODDS_HELP}."), ("A", "B")
     ia = qa / (qa + qb)
     return {"odds_a": oa, "odds_b": ob, "implied_a": ia, "implied_b": 1.0 - ia,
-            "overround": qa + qb - 1.0,
-            "edge_a": p_a - ia, "edge_b": (1.0 - p_a) - (1.0 - ia)}
+            "overround": margin,
+            "edge_a": p_a - ia, "edge_b": (1.0 - p_a) - (1.0 - ia)}, None, ()
+
+
+# ---- what the app's text quotes from the fitted files.  Every figure a
+# sentence on the page states is worked out here, from the file the price
+# reads, so it moves with every refit: typed into the page, "qualifiers beat
+# their price by about two points" stood beside a fitted +3.5, and "all of
+# that gap lives where the two disagree by more than 10 points" beside a
+# file that put 60% (2025) and 71% (2024) there (#36, #71, #97).
+
+def curve_logit(curve_adj):
+    """The log-odds shift for a net curve adjustment: price() applies this
+    one, and the report and the page print it, so the three cannot part."""
+    return 4.0 * CURVE_K * curve_adj
+
+
+def curve_effects():
+    """{curve: {"buckets", "span", "rank"}} from fitted_curves.json.
+
+    Each bucket is {"i", "lo", "hi", "points"}: the bucket's index and its
+    edges (lo <= input < hi), and what it does to a price at evens against
+    an opponent the curves leave at zero -- price()'s own arithmetic, a
+    shift of curve_logit(value) in log-odds -- in probability.  `span` is
+    the largest bucket's shift minus the smallest's, and `rank` 1 is the
+    curve with the widest span.  The entry curve also carries `by_code`, its
+    points under the codes the page and --entry use ("main", "Q", "WC",
+    "LL", "PR", "SE", "other").
+    """
+    out = {}
+    for name, curve in _FC.get("curves", {}).items():
+        edges = _FC.get("buckets", {}).get(name) or []
+        rows = []
+        for b in sorted(curve, key=int):
+            i = int(b)
+            rows.append({"i": i,
+                         "lo": edges[i] if i < len(edges) else None,
+                         "hi": edges[i + 1] if i + 1 < len(edges) else None,
+                         "points": 1.0 / (1.0 + math.exp(
+                             -curve_logit(curve[b]))) - 0.5})
+        if not rows:
+            continue
+        pts = [r["points"] for r in rows]
+        out[name] = {"buckets": rows, "span": max(pts) - min(pts)}
+        if name == "entry":
+            codes = {v: (k or "main") for k, v in F_ENTRY.items()}
+            out[name]["by_code"] = {codes.get(r["i"], "other"): r["points"]
+                                    for r in rows}
+    for i, name in enumerate(sorted(out, key=lambda n: -out[n]["span"]), 1):
+        out[name]["rank"] = i
+    return out
+
+
+def market_record(path=None):
+    """data/market_check.json (tools/odds/m4.py), with what the page quotes
+    worked out: {season: {"n", "model", "closing", "gap", "computed", "note",
+    "buckets": [...]}}, or None without the file.
+
+    Each bucket -- matches where the model and the closing line differ by
+    `lo` to `hi` points of probability (`hi` None: no upper end), widest
+    first -- carries its own log losses, `gap` (model minus closing, nats per
+    match) and `share`, its part of the season's whole gap (n * gap over the
+    season's n * gap; the shares add to one).
+    """
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "data", "market_check.json")
+    try:
+        with open(path) as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    out = {}
+    for season, s in raw.items():
+        whole = s["n"] * s["gap"]
+        rows = []
+        for name, b in (s.get("buckets") or {}).items():
+            m = re.match(r"\s*([\d.]+)\s*(?:-\s*([\d.]+))?\s*%", name)
+            gap = b["model"] - b["closing"]
+            rows.append({"name": name,
+                         "lo": float(m.group(1)) if m else None,
+                         "hi": float(m.group(2)) if m and m.group(2) else None,
+                         "n": b["n"], "model": b["model"],
+                         "closing": b["closing"], "gap": gap,
+                         "share": b["n"] * gap / whole if whole else None})
+        rows.sort(key=lambda r: -(r["lo"] if r["lo"] is not None else -1))
+        out[season] = dict(s, buckets=rows)
+    return out
+
+
+def _entry_note():
+    """The VARIABLES row for the entry codes, sizes from fitted_curves.json.
+    Typed, it said "protected-ranking entrants miss it" beside a fit that
+    has them beat their price by half a point (#97, #99), and that the
+    results feed cannot say, though it has the code from a player's second
+    match at an event (#99)."""
+    by = curve_effects().get("entry", {}).get("by_code") or {}
+    sizes = ", ".join(f"{c} {100 * p:+.1f}" for c, p in
+                      sorted(by.items(), key=lambda kv: -kv[1]) if c != "other")
+    return ("how each player got into the draw -- Q, WC, LL, PR, SE or main. "
+            + (f"The fitted entry curve, in points at evens: {sizes}. "
+               if sizes else "No entry curve is fitted. ")
+            + "Known from a player's second match at an event; for the "
+              "first it is asked (--entry-a/-b)")
+
+
+VARIABLES["entry_a/b"] = ("LIVE", _entry_note())
 
 
 SURFACES = {"hard": "Hard", "clay": "Clay", "grass": "Grass",
             "carpet": "Carpet"}
-# accepted and reported, but not in the price (round moved out on
-# 2026-12-12: it decides what the in-event update banks)
+# accepted, printed and not used ("RECORDED ONLY").  Not the round (moved
+# out on 2026-12-12): it decides how a running event's matches are banked
+# (normalise_round)
 RECORDED_KEYS = ("wind_kph", "level", "rest_days_a", "rest_days_b",
                  "minutes_a", "minutes_b")
 
@@ -1267,6 +1521,11 @@ def resolve_conditions(tournament, day, temp_c=None, elevation_m=None,
 
 _DATA_END = []          # cached; the CSV scan is cheap but not free
 
+# True in the public browser copy (tools/site/web_boot.py, and the site
+# build's own questions): no command line stands behind it, so the text
+# says what is missing without telling a visitor to run something (#40)
+STATIC = False
+
 
 def staleness(book):
     """How far the price runs past the last match in the data, or None.
@@ -1360,10 +1619,46 @@ def round_moved(book, a_id, b_id, tournament, rnd, ev, cadj, entry=None,
                             surface=surface, live=book.live)[0] != cadj
 
 
+def live_inputs(book, a_id, b_id, tournament=None, rnd=None, entry=None,
+                surface=None, use_curves=True):
+    """What a price layers on the ratings for THIS match, from one place.
+
+    A dict: `base`, the Book to price from (ratings before a running event,
+    event_context); `ev`, the in-event shift, and `ev_why`, why nothing was
+    banked when a run exists; `nws` / `ndet`, the news shifts and their
+    detail; `cadj` / `detail`, the net curve shift for A and each side's
+    curve inputs (0.0 / None with use_curves False -- the simulator cannot
+    use them).  Raises Unavailable when the news says a player is not
+    playing.
+
+    report, app.api_price, app.api_sim and simulate.report all take their
+    inputs from here, so the call, the Totals tab and `sim` price one match
+    from the same ratings, round, in-event update and news.  Until
+    2026-12-12 the two totals paths priced from weights.json with no event,
+    no round and no news -- up to 4 points from the call's own number at
+    the running Davis Cup Finals -- and still priced a player the news said
+    was not playing (#28, #64).
+
+    `rnd` goes through normalise_round (a ValueError for a spelling it does
+    not know), and the curve inputs are read as Book.live says --
+    workload_inputs: a dated price reads the log as it stood.
+    """
+    rnd = normalise_round(rnd)
+    nws, ndet = news_adjust(book, a_id, b_id, book.asof)
+    ev, base, ev_why = event_context(book, a_id, b_id, book.asof, tournament,
+                                     rnd=rnd)
+    cadj, detail = (curve_adjustment(a_id, b_id, book.asof, tournament,
+                                     entry=entry, surface=surface, rnd=rnd,
+                                     live=book.live)
+                    if use_curves else (0.0, None))
+    return {"base": base, "ev": ev, "ev_why": ev_why, "nws": nws,
+            "ndet": ndet, "cadj": cadj, "detail": detail}
+
+
 def report(book, a, b, surface=None, best_of=3, form_scale=None,
            calibrate=True, recorded=None, out=sys.stdout, dens=0.0,
            dens_why=None, tournament=None, use_curves=True, entry=None,
-           rnd=None):
+           rnd=None, inputs=None, source="cli", log=False):
     """Print one priced matchup.  `a`/`b` are candidate dicts from Book.
 
     Shared by the one-shot CLI and the prompt so the two can never drift.
@@ -1372,24 +1667,37 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
     `rnd` is the round being priced (--round, the prompt's `round`, the
     app's round control), when known; normalise_round raises ValueError on
     a spelling it does not know.
+    `inputs` is live_inputs' answer when the caller already has it
+    (app.api_price), so the text and the caller's numbers come from one
+    computation.
+
+    `log` writes a price that applied news to the news log
+    (news.log_applied), with the price before the news and the conditions;
+    `source` names the caller there ("cli", "app").  Only an explicit live
+    price asks for it -- the CLI's price and prompt, the app's "record this
+    price" -- never a render: the app renders this text on every change of
+    a control, and its first render of a pair usually comes before the
+    tournament, surface and format are set (#41, #73); and never a dated
+    price, which is a replay, not the morning of a match.  When asked, the
+    answer carries `news_logged`, whether a row was written.
     """
     p_ = lambda s="": print(s, file=out)
     rnd = normalise_round(rnd)
-    cadj, detail = (curve_adjustment(a["id"], b["id"], book.asof, tournament,
-                                     entry=entry, surface=surface, rnd=rnd,
-                                     live=book.live)
-                    if use_curves else (0.0, None))
-    ev, base, ev_why = event_context(book, a["id"], b["id"], book.asof,
-                                     tournament, rnd=rnd)
-    try:
-        nws, ndet = news_adjust(book, a["id"], b["id"], book.asof)
-    except Unavailable as e:
-        p_(f"\n{a['name']}  vs  {b['name']}")
-        p_("-" * 64)
-        p_(f"  NOT PRICED: the news on file says {e} is not playing.")
-        p_("  Clear it with  tennis.py news --clear "
-           f"{str(e).split()[-1]!r}  if that is stale.")
-        return None
+    if inputs is None:
+        try:
+            inputs = live_inputs(book, a["id"], b["id"], tournament, rnd,
+                                 entry=entry, surface=surface,
+                                 use_curves=use_curves)
+        except Unavailable as e:
+            p_(f"\n{a['name']}  vs  {b['name']}")
+            p_("-" * 64)
+            p_(f"  NOT PRICED: the news on file says {e} is not playing.")
+            p_("  Clear it with  tennis.py news --clear "
+               f"{str(e).split()[-1]!r}  if that is stale.")
+            return None
+    base, ev, ev_why = inputs["base"], inputs["ev"], inputs["ev_why"]
+    nws, ndet = inputs["nws"], inputs["ndet"]
+    cadj, detail = inputs["cadj"], inputs["detail"]
     r = price(base, a["id"], b["id"], surface, best_of, form_scale,
               calibrate=calibrate, dens=dens, curve_adj=cadj, ev=ev, nws=nws)
     an, bn = a["name"], b["name"]
@@ -1404,9 +1712,11 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
            f"results are missing")
     age = ratings_age(book)
     if age:
-        p_(f"  ! ratings are as of {asof_date(book)}, {age} days ago -- the "
-           f"weekly refresh is overdue (python3 update.py, then "
-           f"sh tools/refit_chain.sh)")
+        p_(f"  ! ratings are as of {asof_date(book)}, {age} days ago -- "
+           + ("this copy was built then, and matches played since are not "
+              "in this price" if STATIC else
+              "the weekly refresh is overdue (python3 update.py, then "
+              "sh tools/refit_chain.sh)"))
     for side, c in (("A", a), ("B", b)):
         if c.get("why") in ("close to full name", "close to surname",
                             "close to name"):
@@ -1493,19 +1803,22 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
     if detail:
         wa, wb, adj_a, adj_b = detail
         for nm, w, ad in ((an, wa, adj_a), (bn, wb, adj_b)):
-            gwp = ("-" if w["event_gwp"] is None
-                   else f"{w['event_gwp']:.1%} games")
-            ent = ""
+            # the inputs of the shipped curves (fitted_curves.json): none of
+            # them reads the run at this event any more, so its games won
+            # and sets lost are not shown as if they moved the price
+            bits = [f"{w['matches_28d']:>2} in 28d"]
+            if w.get("age") is not None:
+                bits.append(f"age {w['age']:.1f}")
+            if w.get("home"):
+                bits.append("at home")
             if "entry" in _FC.get("curves", {}):
                 codes = {v: k for k, v in F_ENTRY.items()}
-                ent = (", entry unknown" if w.get("entry") is None else
-                       f", entry {codes.get(w['entry'], '?') or 'main'}")
-            p_(f"  form/run  {nm[:20]:<20} {w['matches_28d']:>2} in 28d, "
-               f"{w['event_matches']} here ({gwp}, {w['event_sets_lost'] or 0}"
-               f" sets lost{ent})  -> {ad:+.4f}")
+                bits.append("entry unknown" if w.get("entry") is None else
+                            f"entry {codes.get(w['entry'], '?') or 'main'}")
+            p_(f"  form      {nm[:20]:<20} {', '.join(bits)}  -> {ad:+.4f}")
     if r["curve_adj"]:
         p_(f"  net curve adjustment      {r['curve_dp']:+.4f} "
-           f"(log-odds {4 * CURVE_K * r['curve_adj']:+.4f}"
+           f"(log-odds {curve_logit(r['curve_adj']):+.4f}"
            f"{f', k={CURVE_K:g}' if CURVE_K != 1.0 else ''}; antisymmetric, "
            f"fitted shapes not weights)")
     # how much to trust THIS price, from what predicted error in the
@@ -1557,32 +1870,48 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
         live.append("in-event rating update")
     if r.get("news"):
         live.append("player news (a PRIOR, not a fit -- see news.py)")
+    if r.get("news") and log:
+        # an explicit price only (see the docstring), one row per report,
+        # match, conditions and day -- the latest kept (news.log_applied)
+        r["news_logged"] = False
         try:
             import news as N
             # the archive of what the news said on the morning of a match:
             # a dated price is a replay, so it stays out (until 2026-12-12
             # every one was logged)
             if book.live:
-                N.log_applied({"asof": str(asof_date(book)), "a": a["id"],
-                               "b": b["id"], "surface": surface,
-                               "best_of": best_of, "p": r["p_a"],
-                               "news": ndet, "shift": nws})
+                before = price(base, a["id"], b["id"], surface, best_of,
+                               form_scale, calibrate=calibrate, dens=dens,
+                               curve_adj=cadj, ev=ev)["p_a"]
+                r["news_logged"] = N.log_applied({
+                    "asof": str(asof_date(book)), "a": a["id"], "b": b["id"],
+                    "surface": surface, "best_of": best_of,
+                    "tournament": tournament, "round": rnd,
+                    "entry": list(entry or (None, None)),
+                    "curves": bool(use_curves), "calibrate": bool(calibrate),
+                    "form_scale": form_scale, "dens": dens,
+                    "event_update": bool(ev), "source": source,
+                    "p_before": before, "p": r["p_a"], "news": ndet,
+                    "shift": nws})
         except Exception:                                      # noqa: BLE001
             pass
     if r["curve_adj"]:
-        live.append("form/run curves")
+        live.append("residual curves")
     if round_moved(book, a["id"], b["id"], tournament, rnd, ev, cadj,
                    entry=entry, surface=surface, use_curves=use_curves):
         # the round decided which of the event's logged matches the price
         # saw (group or knockout, and which rounds came first)
         live.append(f"round={rnd}")
     p_(f"\n  moved the number : {', '.join(live)}")
+    if r.get("news_logged"):
+        p_("  news log         : this price and the one without the news, "
+           "with its conditions, are in data/news_applied.jsonl")
     if rnd and not tournament:
         # a round says which of an event's matches came first; with no
         # event it has nothing to act on (until 2026-12-12 it was dropped
-        # without a word)
+        # without a word, and before that printed as "recorded only")
         p_(f"  round {rnd} ignored: no event named (--at X; `at X` at the "
-           f"prompt)")
+           f"prompt) -- it decides how that event's matches are banked")
     if recorded:
         p_(f"  RECORDED ONLY    : {', '.join(recorded)}")
         p_("     ^ accepted and ignored; those tiers are not fitted yet.")
@@ -1823,7 +2152,7 @@ def prompt(book, surface=None, best_of=3, date=None, at=None, rnd=None):
             continue
         dens, dens_why = resolve_conditions(at, book.asof, live=book.live)
         report(book, a, b, surf, bo, dens=dens, dens_why=dens_why,
-               tournament=at, entry=tuple(entry), rnd=rnd)
+               tournament=at, entry=tuple(entry), rnd=rnd, log=True)
 
 
 class NeedTwo(LookupError):
@@ -1904,9 +2233,10 @@ def show_list(book, query):
 
 # ------------------------------------------------------------------ CLI
 
-def _round_arg(text):
-    """argparse type for --round: normalise_round, failing as a usage error
-    (exit 2, with the accepted spellings) rather than a traceback."""
+def round_arg(text):
+    """argparse type for --round (price.py and simulate.py): normalise_round,
+    failing as a usage error (exit 2, with the accepted spellings) rather
+    than a traceback or argparse's own message, which would hide the list."""
     try:
         return normalise_round(text)
     except ValueError as e:
@@ -1932,7 +2262,8 @@ def main():
     ap.add_argument("--raw", action="store_true",
                     help="skip the calibration layer")
     ap.add_argument("--no-curves", action="store_true",
-                    help="skip the fitted form/run curves")
+                    help="skip the fitted residual curves (28-day workload, "
+                         "home, age, form, prior residual, entry)")
     ap.add_argument("--surface", choices=["Hard", "Clay", "Grass", "Carpet"])
     ap.add_argument("--best-of", type=int, default=3, choices=[3, 5])
     ap.add_argument("--date", help="YYYY-MM-DD; uses only earlier matches")
@@ -1941,7 +2272,7 @@ def main():
                          "weather -> air density, and its matches so far "
                          "-> the in-event update (a dated price needs "
                          "--round for that)")
-    ap.add_argument("--round", type=_round_arg, metavar="ROUND",
+    ap.add_argument("--round", type=round_arg, metavar="ROUND",
                     help=f"the round being priced: {ROUND_HELP}. A group "
                          "match is priced without its group's other "
                          "results; a knockout one banks the event's "
@@ -2037,7 +2368,7 @@ def main():
     report(book, pa, pb, surface, best_of, a.form_scale, dens=dens,
            dens_why=dens_why, tournament=a.at, use_curves=not a.no_curves,
            calibrate=not a.raw, recorded=recorded,
-           entry=(a.entry_a, a.entry_b), rnd=a.round)
+           entry=(a.entry_a, a.entry_b), rnd=a.round, log=True)
     return 0
 
 

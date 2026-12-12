@@ -2,7 +2,10 @@
    every probability, adjustment and band on this page was produced by the
    Python model, and the "raw output" panel under each answer is the literal
    text `tennis.py price` would have printed.  If this file ever appears to
-   know something the CLI does not, this file is wrong.
+   know something the CLI does not, this file is wrong.  That goes for the
+   sentences too: a size or a share the text states (what a qualifier is
+   worth, where the gap to the market lies, what a tournament is played on)
+   is read through the API from the files the price uses, never typed here.
 
    How it is meant to be used: type a surname, press Enter, type another,
    press Enter.  Everything else is optional and explains itself. */
@@ -12,24 +15,43 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const fmt = {
   p:  v => (v * 100).toFixed(1) + '%',
+  pc: v => Math.round(v * 100) + '%',
   p4: v => v.toFixed(4),
   odds: v => v.toFixed(2),
   n:  v => Math.round(v).toLocaleString(),
   sg: v => (v >= 0 ? '+' : '') + v.toFixed(4),
   pts: v => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(1),
+  abs: v => Math.abs(v * 100).toFixed(1),
 };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// the server's sentences use " -- " where the page sets a dash
+const dash = s => String(s ?? '').replace(/ -- /g, ' — ');
 
 const S = { meta: null, roster: [], a: null, b: null, focus: null, next: 'a',
-            hi: 0, hints: {}, hintsLower: {} };
+            // the highlighted row, and whether ↑↓ put it there (#31)
+            hi: 0, arrowed: false,
+            // the tournament box as last resolved by /api/venue: its text,
+            // the event it named (null: none) and the server's answer
+            venue: { text: null, key: null, ans: null },
+            // which of surface and format a tournament set, rather than a hand
+            auto: { surface: false, best_of: false },
+            // the event the round was set for: a key, null (no event), or
+            // PENDING (set while a new name was on its way: tied at commit)
+            roundKey: null };
+const PENDING = Symbol('pending');
 const narrow = () => window.matchMedia('(max-width:760px)').matches;
 // the public copy answers /api from Python in the browser (static-api.js):
 // there is no command line behind it to tell anyone to run
 const STATIC = !!document.querySelector('script[src="static-api.js"]');
+// the per-run token app.py serves the page with: its two writes, POST
+// /api/news and POST /api/record, must carry it (app.py, TOKEN)
+const TOKEN = document.querySelector('meta[name="tennis-token"]')?.content || '';
 // features.ENTRY, by index: how the archive says a player got into the draw
 const ENTRY_NAMES = ['main draw', 'qualifier', 'wild card', 'lucky loser', 'protected ranking', 'special exempt', 'other'];
 const entryName = v => (v === null || v === undefined) ? null : (ENTRY_NAMES[v] ?? String(v));
+// a round code as the round control names it
+const roundName = v => v ? ([...$('#round').options].find(o => o.value === v)?.textContent || v) : '';
 
 async function api(path, params = {}) {
   const q = new URLSearchParams(
@@ -38,6 +60,21 @@ async function api(path, params = {}) {
   const j = await r.json();
   if (j.error) throw new Error(j.error);
   return j;
+}
+
+/* What a screen reader hears: one polite live region (index.html #live),
+   emptied first so the same sentence twice is read twice. */
+function announce(text) {
+  const el = $('#live');
+  if (!el) return;
+  el.textContent = '';
+  setTimeout(() => { el.textContent = text; }, 40);
+}
+
+/* A word in place, on the line under the search box, and read out. */
+function say(text) {
+  $('#roster-count').textContent = text;
+  announce(text);
 }
 
 /* ------------------------------------------------------------- header */
@@ -59,14 +96,25 @@ async function loadMeta() {
     html += '  ·  calibration off';
   $('#meta').innerHTML = html;
   $('#venues').innerHTML = m.venues.map(v => `<option value="${esc(v)}">`).join('');
-  S.hints = m.venue_hints || {};
-  S.hintsLower = Object.fromEntries(Object.entries(S.hints).map(([k, v]) => [k.toLowerCase(), v]));
+  // the odds the server reads (price.ODDS_HELP) and the curves it fitted,
+  // where a pointer or a screen reader asks
+  if (m.odds_help)
+    for (const s of ['#odds-a', '#odds-b'])
+      $(s).title = `${m.odds_help} — compared with the call, never used in it`;
+  $('#curves').closest('label').title = (m.curves || []).length
+    ? `the ${m.curves.length} fitted residual curves (${m.curves.join(', ')}); untick to price from the ratings alone`
+    : 'no residual curves are fitted';
 }
 
 /* ------------------------------------------------------------- roster */
 
 let rosterTimer = null;
-function rosterSoon() { clearTimeout(rosterTimer); rosterTimer = setTimeout(loadRoster, 140); }
+function rosterSoon() {
+  clearTimeout(rosterTimer);
+  // new text: an arrow pressed on the old list no longer means a row
+  S.arrowed = false;
+  rosterTimer = setTimeout(loadRoster, 140);
+}
 
 async function loadRoster() {
   // null, not just cleared: pick() reads "a keystroke is still pending" off
@@ -93,6 +141,7 @@ async function loadRoster() {
   const taken = row => row.id === S.a?.id || row.id === S.b?.id
                     || row.name === S.a?.name || row.name === S.b?.name;
   S.hi = 0;
+  S.arrowed = false;
   if (q && r.rows.length && taken(r.rows[0])) {
     const j = r.rows.findIndex(row => row.why === r.rows[0].why && !taken(row));
     if (j > 0) S.hi = j;
@@ -111,20 +160,41 @@ async function loadRoster() {
   $('#roster-count').textContent = q
     ? (r.n ? `${r.n} match${r.n === 1 ? '' : 'es'} — ↵ picks the highlighted one as ${S.next.toUpperCase()}, ↑↓ to choose another`
            : 'nothing matched — try fewer letters')
-    : `${r.n} player${r.n === 1 ? '' : 's'}` + (r.n > r.rows.length ? `, showing ${r.rows.length}` : '');
+    : `${r.n} player${r.n === 1 ? '' : 's'}` + (r.n > r.rows.length ? `, showing ${r.rows.length}` : '')
+      + ' — type a name, or ↑↓ then ↵';
   $('#roster-list').innerHTML = r.rows.map((row, i) => `
-    <li data-id="${esc(row.id)}" class="${row.id === S.a?.id ? 'sel-a' : ''}${row.id === S.b?.id ? 'sel-b' : ''}${q && i === S.hi ? ' hi' : ''}">
+    <li data-id="${esc(row.id)}" id="ro-${i}" role="option" class="${row.id === S.a?.id ? 'sel-a' : ''}${row.id === S.b?.id ? 'sel-b' : ''}">
       <span class="rk">${row.rank ?? '–'}</span>
       <span class="nm">${esc(row.name)}${row.why && row.why !== 'exact' ? ` <span class="why">${esc(row.why)}</span>` : ''}${row.thin ? ' <span class="why">thin data</span>' : ''}</span>
       <span class="val">${val(row)}</span>
-    </li>`).join('') || '<li class="why" style="padding:14px 12px">nothing matched</li>';
+    </li>`).join('') || '<li class="why" role="presentation" style="padding:14px 12px">nothing matched</li>';
+  paintHi();
+}
+
+/* The highlight is drawn for typed text, or once ↑↓ has moved it; the
+   search box points a screen reader at it (a combobox over a listbox). */
+function paintHi() {
+  const lis = $$('#roster-list li[data-id]');
+  const on = !!S.rosterQ || S.arrowed;
+  lis.forEach((li, i) => {
+    const h = on && i === S.hi;
+    li.classList.toggle('hi', h);
+    li.setAttribute('aria-selected', h ? 'true' : 'false');
+  });
+  const q = $('#q');
+  if (on && lis[S.hi]) q.setAttribute('aria-activedescendant', lis[S.hi].id);
+  else q.removeAttribute('aria-activedescendant');
 }
 
 function moveHi(d) {
   const lis = $$('#roster-list li[data-id]');
   if (!lis.length) return;
-  S.hi = Math.max(0, Math.min(lis.length - 1, S.hi + d));
-  lis.forEach((li, i) => li.classList.toggle('hi', i === S.hi));
+  // on an empty box nothing is highlighted yet: the first arrow shows where
+  // the highlight stands, the next ones move it
+  const shown = !!S.rosterQ || S.arrowed;
+  S.hi = Math.max(0, Math.min(lis.length - 1, shown ? S.hi + d : S.hi));
+  S.arrowed = true;
+  paintHi();
   lis[S.hi].scrollIntoView({ block: 'nearest' });
 }
 
@@ -132,10 +202,15 @@ function moveHi(d) {
 
 function paintSlots() {
   for (const k of ['a', 'b']) {
-    const el = $('#slot-' + k), who = S[k];
+    const el = $('#slot-' + k), who = S[k], K = k.toUpperCase();
     el.classList.toggle('filled', !!who);
     el.classList.toggle('next', S.next === k && (!who || (S.a && S.b)));
-    $('.who', el).textContent = who ? who.name : `player ${k.toUpperCase()} — type a name`;
+    $('.who', el).textContent = who ? who.name : `player ${K} — type a name`;
+    // what pressing it does, for a pointer and for a screen reader
+    const does = who ? `player ${K}: ${who.name} — press to take them out`
+                     : `player ${K}: nobody yet — press, then type a name`;
+    el.title = does;
+    el.setAttribute('aria-label', does);
   }
   $$('#roster-list li').forEach(li => {
     li.classList.toggle('sel-a', li.dataset.id === S.a?.id);
@@ -145,6 +220,26 @@ function paintSlots() {
   const both = S.a && S.b;
   $('#roster').classList.toggle('tucked', !!(both && narrow()));
   $('#untuck').hidden = !(both && narrow());
+  paintCard();
+}
+
+/* The Player tab's two buttons say what a press does with the slots as
+   they now stand: "is A", "set as B", or "swap to B" for the player already
+   on the other side. */
+function paintCard() {
+  const hd = $('#tab-player .who-hd');
+  if (!hd) return;
+  const id = hd.dataset.id, name = hd.dataset.name;
+  for (const btn of $$('[data-pick]', hd)) {
+    const k = btn.dataset.pick, K = k.toUpperCase(), o = k === 'a' ? 'b' : 'a';
+    const here = S[k]?.id === id, there = S[o]?.id === id;
+    btn.textContent = here ? `is ${K}` : there ? `${S[k] ? 'swap' : 'move'} to ${K}` : `set as ${K}`;
+    btn.disabled = here;
+    btn.title = here ? '' : there
+      ? (S[k] ? `${name} is ${o.toUpperCase()}: the two players change sides, and their entry codes and odds go with them`
+              : `${name} is ${o.toUpperCase()}: they move to ${K}, with their entry code and odds`)
+      : `put ${name} in as ${K} — that side's entry code and both odds start blank`;
+  }
 }
 
 /* A slot's entry code and both odds describe the match that was in it.
@@ -153,6 +248,34 @@ function paintSlots() {
 function resetSide(k) {
   $('#entry-' + k).value = '';
   $('#odds-a').value = $('#odds-b').value = '';
+  oddsNote(null);
+}
+
+/* The one way a player goes into a slot: the search box, a click in the
+   index, the Player tab's buttons, a link, the example.  The slot starts
+   without the last match's entry code and odds, and a player already on the
+   other side is refused -- "set as A" on the Player tab skipped both, so the
+   next pair was priced with the last one's Q, and on B's own card it made
+   A = B (#29, #61).  Returns 'set', 'same' (already there) or 'other' (on the
+   other side: nothing done). */
+function setSide(k, row) {
+  const o = k === 'a' ? 'b' : 'a';
+  if (S[k]?.id === row.id) return 'same';
+  if (S[o]?.id === row.id) return 'other';
+  resetSide(k);
+  S[k] = row;
+  if (!S.roster.some(r => r.id === row.id)) S.roster.push(row);
+  return 'set';
+}
+
+/* The players change sides; the entry codes and the odds belong to the
+   players, so they change sides too. */
+function swapSides() {
+  [S.a, S.b] = [S.b, S.a];
+  for (const [x, y] of [['#entry-a', '#entry-b'], ['#odds-a', '#odds-b']]) {
+    const ex = $(x), ey = $(y);
+    [ex.value, ey.value] = [ey.value, ex.value];
+  }
 }
 
 function choose(id) {
@@ -163,8 +286,7 @@ function choose(id) {
   else if (S.b?.id === id) { S.b = null; S.next = 'b'; resetSide('b'); }
   else {
     const k = S.next;
-    if (S[k]?.id !== row.id) resetSide(k);
-    S[k] = row;
+    setSide(k, row);
     S.next = !S.a ? 'a' : !S.b ? 'b' : (k === 'a' ? 'b' : 'a');
   }
   paintSlots();
@@ -184,8 +306,8 @@ function conditions() {
     curves: $('#curves').checked ? 1 : 0,
     entry_a: $('#entry-a').value,
     entry_b: $('#entry-b').value,
-    odds_a: $('#odds-a').value,
-    odds_b: $('#odds-b').value,
+    odds_a: $('#odds-a').value.trim(),
+    odds_b: $('#odds-b').value.trim(),
   };
 }
 
@@ -201,46 +323,174 @@ function pushState() {
 async function restore() {
   const h = new URLSearchParams(location.hash.slice(1));
   if (!h.toString()) return false;
-  const map = { surface: '#surface', best_of: '#best-of', at: '#at', round: '#round',
-                entry_a: '#entry-a', entry_b: '#entry-b', odds_a: '#odds-a', odds_b: '#odds-b' };
-  // a link is the whole match: what it leaves out is the default, not what
-  // the previous match had -- a pasted link used to keep a stale Q, the old
-  // odds and the old tournament, and price the new pair with them
-  for (const [k, sel] of Object.entries(map)) $(sel).value = h.get(k) ?? (k === 'best_of' ? '3' : '');
-  $('#curves').checked = h.get('curves') !== '0';
+  // the players first, through setSide like every other way in: it blanks a
+  // slot's entry code and the odds, so the link's own are set after it, and
+  // it will not put one player on both sides
   S.a = S.b = null;
+  let twice = null;
   for (const k of ['a', 'b']) {
     if (!h.get(k)) continue;
     try {
       const p = await api('/api/player', { id: h.get(k) });
-      if (p.id) S[k] = { id: p.id, name: p.name, rank: p.rank, p_vs_avg: p.p_vs_avg,
-                         serve: p.serve, ret: p.ret, pts: p.pts, form_sd: p.form_sd, matches: p.matches };
+      if (p.id && setSide(k, { id: p.id, name: p.name, rank: p.rank, p_vs_avg: p.p_vs_avg,
+                               serve: p.serve, ret: p.ret, pts: p.pts, form_sd: p.form_sd,
+                               matches: p.matches }) === 'other') twice = p.name;
     } catch { /* an id that no longer rates: leave the slot empty */ }
   }
+  const map = { surface: '#surface', best_of: '#best-of', at: '#at', round: '#round',
+                entry_a: '#entry-a', entry_b: '#entry-b', odds_a: '#odds-a', odds_b: '#odds-b' };
+  // a link is the whole match: what it leaves out is the default, not what
+  // the previous match had -- a pasted link used to keep a stale Q, the old
+  // odds and the old tournament, and price the new pair with them.  A side
+  // left empty (refused, or no longer rated) takes no entry code, and the
+  // odds need both players: they described a match that is not on the page
+  const kept = { entry_a: !!S.a, entry_b: !!S.b, odds_a: !!(S.a && S.b), odds_b: !!(S.a && S.b) };
+  for (const [k, sel] of Object.entries(map))
+    $(sel).value = (kept[k] ?? true) ? h.get(k) ?? (k === 'best_of' ? '3' : '') : '';
+  $('#curves').checked = h.get('curves') !== '0';
   S.next = !S.a ? 'a' : !S.b ? 'b' : 'a';
-  // a link that names the tournament but not the surface or format takes both from the archive
-  applyVenue(!h.has('surface') && !h.has('best_of'));
+  // the tournament it names: a link with neither surface nor format takes
+  // both from the archive, and its own round stands either way
+  S.venue = { text: null, key: null, ans: null };
+  S.auto = { surface: false, best_of: false };
+  await resolveVenue({ setControls: !h.has('surface') && !h.has('best_of'),
+                       fromLink: true, reprice: false });
+  S.focus = S.a;
   paintSlots();
   if (S.a) loadPlayer(S.a.id);
   refresh();
+  if (twice) say(`the link names ${twice} on both sides — a player cannot play themselves, so B is empty`);
   return true;
 }
 
-/* naming a tournament sets the two controls people forget, from the archive's own record of it */
-function applyVenue(setControls = true) {
+/* ------------------------------------------------------ the tournament */
+/* What the typed tournament is, asked of the server (/api/venue): the same
+   matcher the price uses (features.event_key), so the surface and format
+   set here are those of the event the call is priced at.  The page used to
+   look the text up in its own table and missed "Rome", "Madrid", "Queen's"
+   or "Monte-Carlo" while the server priced them as those events, keeping
+   the last tournament's surface and format: after Wimbledon, "Rome" priced
+   Michelsen v Navone on grass, best of 5 (#27).  Asked as the text is typed
+   (after a pause), and at once on ↵, on leaving the box and on a change. */
+
+const CONTROL = { surface: ['#surface', ''], best_of: ['#best-of', '3'] };   // control, default
+const DEFAULT_TEXT = { surface: 'all surfaces', best_of: 'best of 3' };
+let venueTimer = null, venueSeq = 0, venueAsk = null;
+
+function venueSoon() {
+  clearTimeout(venueTimer);
+  venueTimer = setTimeout(() => resolveVenue({ typing: true }), 400);
+}
+
+/* Resolve the box's text unless it already is; apply the answer and, unless
+   told not to, price again.  One question per text in flight.  A lookup
+   while typing ({typing: true}) is not a commit; ↵, leaving the box, a
+   price and a link are, and only a commit ties a round to the event. */
+function resolveVenue(opts = {}) {
+  clearTimeout(venueTimer);
+  venueTimer = null;
   const at = $('#at').value.trim();
-  const h = S.hints[at] || S.hintsLower[at.toLowerCase()];
-  const note = $('#venue-note');
-  if (!at) { note.textContent = ''; return; }
-  if (!h) {
-    note.textContent = `no record of "${at}" in the archive — surface and format stay as set; venue conditions may still resolve`;
-    return;
+  const commit = !opts.typing;
+  if (at === S.venue.text) { if (commit) tieRound(); return Promise.resolve(false); }
+  if (venueAsk && venueAsk.text === at)
+    return commit ? venueAsk.promise.then(r => { tieRound(); return r; }) : venueAsk.promise;
+  const mine = ++venueSeq;
+  const promise = (async () => {
+    let v = { ok: false, query: at, why: '' };
+    if (at) {
+      try { v = await api('/api/venue', { at }); }
+      catch (e) { v = { ok: false, query: at, why: `could not look "${at}" up: ${e.message}` }; }
+    }
+    if (mine !== venueSeq) return false;            // a newer question decides
+    venueAsk = null;
+    applyVenue(at, v, opts);
+    if (commit) tieRound();
+    if (opts.reprice !== false) { refresh(); if (S.focus) loadPlayer(S.focus.id); }
+    return true;
+  })();
+  venueAsk = { text: at, promise };
+  return promise;
+}
+
+/* A resolved edition sets surface and format.  When nothing resolves, what
+   the LAST tournament set goes back to the default -- never stays on for
+   this one -- and a value set by hand is left alone; the note says which.
+   The round belongs to the event it was set for: a "group" left from the
+   Tour Finals switched off the in-event update at the next knockout event,
+   so naming another event puts it back to auto (#63).  A change of player
+   does not, nor does a link, whose round is its own.  A round set with no
+   event named, or while a new name was on its way, is tied to the event
+   committed next (tieRound) -- not to a half-typed name: typing "Rome"
+   resolves "Ro" to Rotterdam on the way. */
+function applyVenue(at, v, { setControls = true, fromLink = false } = {}) {
+  const key = v.ok ? v.key : null;
+  S.venue = { text: at, key, ans: v };
+  const reset = [];
+  for (const [k, [sel, dflt]] of Object.entries(CONTROL)) {
+    const el = $(sel);
+    const want = v.ok && v[k] !== null && v[k] !== undefined ? String(v[k]) : null;
+    const can = want !== null && [...el.options].some(o => o.value === want);
+    if (!setControls) { S.auto[k] = can && el.value === want; continue; }
+    if (can) { el.value = want; S.auto[k] = true; }
+    else if (S.auto[k]) {
+      if (el.value !== dflt) reset.push(k);
+      el.value = dflt;
+      S.auto[k] = false;
+    }
   }
-  if (setControls) {
-    if (h.surface && $$('#surface option').some(o => o.value === h.surface)) $('#surface').value = h.surface;
-    if (h.best_of === 3 || h.best_of === 5) $('#best-of').value = String(h.best_of);
+  let round = false;
+  if (!$('#round').value) S.roundKey = null;
+  else if (fromLink) S.roundKey = key;
+  else if (S.roundKey !== null && S.roundKey !== PENDING && key !== S.roundKey) {
+    $('#round').value = '';
+    S.roundKey = null;
+    round = true;
   }
-  note.textContent = `${h.surface || 'surface unknown'}, best of ${h.best_of} — as last played there (${h.last.slice(0, 4)}); change them above if this edition differs`;
+  venueNote(at, v, reset, round, setControls);
+}
+
+/* A round not yet tied to an event takes the one now in the box, once the
+   box's text is the one resolved */
+function tieRound() {
+  if ($('#round').value && (S.roundKey === null || S.roundKey === PENDING)
+      && $('#at').value.trim() === S.venue.text)
+    S.roundKey = S.venue.key;
+}
+
+let lastNote = null;
+function venueNote(at, v, reset, round, setControls) {
+  lastNote = [at, v, reset, round, setControls];
+  const el = $('#venue-note');
+  const back = [];
+  if (reset.length)
+    back.push(`the ${reset.map(k => k === 'best_of' ? 'format' : k).join(' and ')} the last tournament set `
+              + `${reset.length > 1 ? 'are' : 'is'} back to ${reset.map(k => DEFAULT_TEXT[k]).join(', ')}`);
+  if (round) back.push('the round is back to auto, as it was set for the last event');
+  let s = '';
+  if (!at) s = back.length ? 'no tournament named' : '';
+  else {
+    s = dash(v.why);
+    if (v.ok && v.best_of)
+      s += setControls ? ' — surface and format set from it; change them above if this edition differs'
+         : (S.auto.surface && S.auto.best_of ? '' : ' — the link’s own surface and format kept');
+  }
+  if (back.length) s += (s ? '; ' : '') + back.join('; ');
+  el.textContent = s;
+  el.classList.toggle('bad', !!at && !v.ok);
+}
+
+/* Beside the odds boxes: why the server could not use the odds typed (#30),
+   or, with one side typed and the other still blank, a hint to type it --
+   not an error.  A box is marked invalid only when its own text is not a
+   price (the server's market_bad: both when the two imply an impossible
+   margin), so the valid half of a pair being typed is never flagged. */
+function oddsNote(r) {
+  const el = $('#odds-note');
+  el.textContent = dash(r?.market_error || r?.market_hint || '');
+  el.classList.toggle('bad', !!r?.market_error);
+  const bad = r?.market_bad || [];
+  for (const [s, k] of [['#odds-a', 'A'], ['#odds-b', 'B']])
+    $(s).setAttribute('aria-invalid', bad.includes(k) ? 'true' : 'false');
 }
 
 function guideHTML() {
@@ -249,8 +499,9 @@ function guideHTML() {
       <ol>
         <li><b>Type a surname</b> in the box on the left and press <kbd>↵</kbd>. That is player A.</li>
         <li><b>Type another</b> and press <kbd>↵</kbd>. That is player B. Clicking a name works too.</li>
-        <li><b>Read the call.</b> Name the tournament above to set the surface and format and to let the
-            form/run curves see the draw. Type the bookmaker's odds to see where the model disagrees.</li>
+        <li><b>Read the call.</b> Name the tournament above: it sets the surface and format from
+            the archive's last edition, and brings in the weather, home advantage and the matches
+            already played there. Type the bookmaker's odds to see where the model disagrees.</li>
       </ol>
       <button class="primary" id="example">show me an example</button>
       <span class="small" style="margin-left:12px">the two highest-rated players on file, best of three</span>
@@ -260,18 +511,60 @@ function guideHTML() {
 async function example() {
   const top = (await api('/api/players', { min_pts: 1500, limit: 2 })).rows;
   if (top.length < 2) return;
-  for (const row of top) if (!S.roster.some(r => r.id === row.id)) S.roster.push(row);
-  resetSide('a'); resetSide('b');
-  S.a = top[0]; S.b = top[1]; S.next = 'a';
+  S.a = S.b = null;
+  setSide('a', top[0]);
+  setSide('b', top[1]);
+  S.next = 'a';
+  S.focus = S.a;
   paintSlots(); refresh(); loadPlayer(S.a.id);
+}
+
+/* a bucket of the closing-line check, by how far the two differed */
+const bucketName = b => b.hi === null || b.hi === undefined ? `${b.lo}+ points`
+  : b.lo === 0 ? `under ${b.hi} points` : `${b.lo}–${b.hi} points`;
+
+/* What data/market_check.json says, as /api/meta serves it: price.
+   market_record works out each bucket's share of the season's gap.  The
+   page used to say "all of that gap lives where the two disagree by more
+   than 10 points"; the file puts 60% (2025) and 71% (2024) there (#36, #71,
+   #97). */
+function marketNote() {
+  const mk = S.meta?.headline?.market;
+  const yrs = mk ? Object.keys(mk).sort().reverse() : [];
+  const take = 'A large difference is a reason to look at the player pages, not a price to take.';
+  if (!yrs.length) return take;
+  const gaps = yrs.map(y => `${Math.abs(mk[y].gap).toFixed(3)} nats ${mk[y].gap > 0 ? 'behind' : 'ahead'} in ${esc(y)} (${fmt.n(mk[y].n)} matches)`);
+  const parts = (mk[yrs[0]].buckets || []).map(b0 => {
+    const per = yrs.map(y => (mk[y].buckets || []).find(b => b.name === b0.name));
+    return `${bucketName(b0)}, ${per.map(b => b && b.share !== null ? fmt.pc(b.share) : '—').join(' and ')}`;
+  });
+  return `Against Pinnacle's closing line the walk-forward model, before the residual curves, `
+    + `was ${gaps.join(' and ')}. Where that gap was, by how far the two differed${yrs.length > 1 ? ` (${yrs.map(esc).join(' and ')})` : ''}: `
+    + `${parts.join('; ')}. ${take}`;
+}
+
+/* The one-line reading.  Its word is the server's (confidence.tightness,
+   the CLI's own "… matchup"): a threshold table here called a match "a
+   lean" while the confidence lines said "coin-flip" (#38). */
+function reading(r) {
+  const favA = r.p_a >= 0.5;
+  const fav = favA ? r.a : r.b, other = favA ? r.b : r.a;
+  const c = r.confidence;
+  return { fav, other, pf: favA ? r.p_a : r.p_b, fair: favA ? r.fair_a : r.fair_b,
+           how: c ? `a ${c.tightness} matchup` : '', band: c ? c.band : null };
+}
+
+function spoken(r) {
+  const x = reading(r);
+  return `${x.fav.name} ${fmt.p(x.pf)} against ${x.other.name}${x.how ? ', ' + x.how : ''}, fair odds ${fmt.odds(x.fair)}`
+    + (x.band ? `; confidence ${x.band}` : '')
+    + (r.market_error ? '; the odds typed were not compared' : '');
 }
 
 function priceHTML(r) {
   const surfBit = s => s.surf_w
     ? `surface ${fmt.p(s.surf_w)} on ${fmt.n(s.surf_n)} pts`
     : (r.surface ? 'no surface split' : 'all surfaces');
-  // a CSS grid fills row-major, so the two players have to be interleaved
-  // rather than concatenated, or A's third line lands in B's column
   const facts = s => [
     `serve ${s.serve.toFixed(4)}`,
     `return ${s.ret.toFixed(4)}`,
@@ -279,10 +572,12 @@ function priceHTML(r) {
     `${fmt.n(s.pts)} service pts`,
     surfBit(s),
   ];
-  const bits = () => {
-    const A = facts(r.a), B = facts(r.b);
-    return A.map((x, i) => `<div class="a">${x}</div><div class="b">${B[i]}</div>`).join('');
-  };
+  // each player's facts under their name, A's then B's: a wide screen sets
+  // the two side by side (style.css, a dense grid), a phone one under the
+  // other.  Interleaved, a phone showed ten unlabelled lines (#45)
+  const bits = () => ['a', 'b'].map(k =>
+    `<div class="${k} hd">${esc(r[k].name)}</div>`
+    + facts(r[k]).map(x => `<div class="${k}">${x}</div>`).join('')).join('');
 
   const rows = [];
   const row = (k, v, note = '') => rows.push(
@@ -292,14 +587,15 @@ function priceHTML(r) {
       r.surface ? `on ${r.surface}` : 'all surfaces');
   row('point win on serve', `${r.pa_serve.toFixed(4)} / ${r.pb_serve.toFixed(4)}`,
       'A / B, opponent-adjusted');
-  if (r.dens_why) row('conditions', r.dens ? fmt.sg(r.dens) : '—', esc(r.dens_why));
+  if (r.dens_why) row('conditions', r.dens ? fmt.sg(r.dens) : '—', esc(dash(r.dens_why)));
   if (r.dens_shift) row('air density', fmt.sg(-r.dens_shift),
                         'both serves, symmetric — barely moves a moneyline');
   if (r.curves_on)
-    row('form/run curves', r.curve_dp ? fmt.sg(r.curve_dp) : '0.0000',
+    row('residual curves', r.curve_dp ? fmt.sg(r.curve_dp) : '0.0000',
         r.curve_adj
-          ? `log-odds ${fmt.sg(4 * r.curve_adj)}, antisymmetric — fitted shapes, not weights`
-          : 'no run data at this event');
+          ? `log-odds ${fmt.sg(r.curve_logit)}, antisymmetric — fitted shapes, not weights`
+          : r.curve_detail ? 'the two players’ curve terms are equal, so they cancel'
+                           : 'no residual curves are fitted');
   if (r.stage_serve)
     row('three-stage serve', `${r.stage_serve[0].toFixed(4)} / ${r.stage_serve[1].toFixed(4)}`,
         'serve in, won on the first, won on the second — each adjusted for the opponent separately');
@@ -344,7 +640,7 @@ function priceHTML(r) {
         <div class="s">kept out of the band on purpose — a coin flip is uncertain, not untrustworthy</div></div>
       ${c.comeback ? `<div class="r"><div class="k">layoff</div>
         <div class="v mark">${c.comeback === 2 ? 'both' : 'one player'}</div>
-        <div class="s">60+ days out with no run here — the heaviest term in the band</div></div>` : ''}
+        <div class="s">60+ days out and no match here yet — the heaviest term in the band</div></div>` : ''}
       <div class="r"><div class="k">vs the market</div>
         <div class="v">${fmt.sg(c.deficit)}</div>
         <div class="s">this band's measured deficit against Pinnacle closing, on the
@@ -355,15 +651,15 @@ function priceHTML(r) {
         <div class="s">reported beside the band, not inside it: the band was measured before this input existed</div></div>` : ''}
     </div>` : '';
 
+  // each player's curve inputs -- the six fitted curves' own, nothing the
+  // dropped event curves read (games won and sets lost at the event, #106)
   const curveRows = (r.curve_detail || []).map(d => {
     const bits = [];
     if (d.age !== null && d.age !== undefined) bits.push(`age ${d.age.toFixed(1)}`);
-    bits.push(`${d.matches_28d} in 28d`, `${d.event_matches} at this event`);
-    if (d.event_gwp !== null && d.event_gwp !== undefined)
-      bits.push(`${fmt.p(d.event_gwp)} of games, ${d.event_sets_lost ?? 0} sets lost`);
+    bits.push(`${d.matches_28d} in 28d`);
     if (d.form_spw !== null && d.form_spw !== undefined)
       bits.push(`serve ${fmt.sg(d.form_spw)} vs their own year`);
-    if (entryName(d.entry)) bits.push(`entered as ${esc(entryName(d.entry))}`);
+    bits.push(entryName(d.entry) ? `entered as ${esc(entryName(d.entry))}` : 'entry unknown');
     if (d.resid_prior !== null && d.resid_prior !== undefined)
       bits.push(`beats the point model by ${fmt.pts(d.resid_prior)} pts historically`);
     if (d.home === 1) bits.push(`<b style="color:var(--mark)">at home (${esc(d.ioc)})</b>`);
@@ -375,35 +671,34 @@ function priceHTML(r) {
   }).join('');
 
   const flags = [];
-  if (r.stale) flags.push(`<div class="flag">The newest match in the data is ${r.stale.end} — ${r.stale.days} days of results are missing. Run <code>python3 update.py</code>.</div>`);
+  if (r.stale) flags.push(STATIC
+    ? `<div class="flag">The newest match in this copy's data is ${r.stale.end}, ${r.stale.days} days before its ratings: those days' results are not in this price.</div>`
+    : `<div class="flag">The newest match in the data is ${r.stale.end} — ${r.stale.days} days of results are missing. Run <code>python3 update.py</code>.</div>`);
   if (r.ratings_age) flags.push(STATIC
     ? `<div class="flag">This copy's ratings were built on ${r.ratings_age.asof}, ${r.ratings_age.days} days ago: matches played since are not in this price.</div>`
     : `<div class="flag">The ratings are as of ${r.ratings_age.asof}, ${r.ratings_age.days} days ago: matches played since are not in this price. The weekly refresh is overdue (<code>python3 update.py</code>, then <code>sh tools/refit_chain.sh</code>).</div>`);
   if (!r.calibration) flags.push(`<div class="flag">Calibration is off by measurement${
     r.calibration_measured ? ` (slope ${r.calibration_measured.toFixed(3)} was measured; applying it made test loss worse)` : ''}.</div>`);
-  if (r.curves_on && !r.curve_adj && r.tournament)
-    flags.push(`<div class="flag">No run at ${esc(r.tournament)} in the last 21 days, so the curves have nothing to say about this match.</div>`);
-  if (r.curves_on && !r.tournament)
-    flags.push(`<div class="flag quiet">No tournament named, so the curves see no run and no home advantage — name one above for the full call.</div>`);
+  if (!r.tournament)
+    flags.push(`<div class="flag quiet">No tournament named, so no weather, no home advantage, no in-event update and no entry code from the archive's rows there — name one above for the full call.</div>`);
 
   // the one-line reading, and the market check if odds were typed
-  const favA = r.p_a >= 0.5;
-  const fav = favA ? r.a : r.b, pf = favA ? r.p_a : r.p_b;
-  const margin = Math.abs(r.p_a - 0.5);
-  const how = margin < 0.04 ? 'a coin flip' : margin < 0.12 ? 'a lean' : margin < 0.25 ? 'a clear favourite' : 'a heavy favourite';
-  const summary = `${r.a.name} v ${r.b.name}${r.surface ? ', ' + r.surface : ''}, best of ${r.best_of}${r.tournament ? ', ' + r.tournament : ''}: `
+  const x = reading(r);
+  const rnd = roundName(r.round);
+  const summary = `${r.a.name} v ${r.b.name}${r.surface ? ', ' + r.surface : ''}, best of ${r.best_of}${r.tournament ? ', ' + r.tournament : ''}${rnd ? ', round: ' + rnd : ''}: `
     + `${r.a.name} ${fmt.p(r.p_a)} (fair ${fmt.odds(r.fair_a)}), ${r.b.name} ${fmt.p(r.p_b)} (fair ${fmt.odds(r.fair_b)})`
     + (c ? `; confidence ${c.band}` : '') + `; as of ${r.asof}`;
   const verdict = `
-    <p class="verdict"><span><b>${esc(fav.name)}</b> ${fmt.p(pf)}, ${how} — fair odds ${fmt.odds(1 / pf)}${
-      c ? `; confidence <span class="band ${c.band}">${c.band}</span>` : ''}.</span>
-      <button class="ghost copy" data-copy="${esc(summary)}">copy the call</button><span class="copied"></span></p>`;
+    <p class="verdict"><span><b>${esc(x.fav.name)}</b> ${fmt.p(x.pf)}${x.how ? ', ' + x.how : ''} — fair odds ${fmt.odds(x.fair)}${
+      c ? `; confidence <span class="band ${c.band}">${c.band}</span>` : ''}${
+      rnd ? `; round <b>${esc(rnd)}</b>, as set above` : ''}.</span>
+      <button class="ghost copy" data-copy="${esc(summary)}">copy the call</button><span class="copied" role="status"></span></p>`;
 
   const mk = r.market;
   const market = mk ? (() => {
     const big = Math.abs(mk.edge_a);
     const who = mk.edge_a > 0 ? r.a.name : r.b.name;
-    const reading = big < 0.02
+    const said = big < 0.02
       ? 'under two points apart: the model and the market agree'
       : `the model likes <b>${esc(who)}</b> ${fmt.pts(big).slice(1)} points more than the market does`;
     return `
@@ -411,16 +706,27 @@ function priceHTML(r) {
     <div class="rows market">
       <div class="r"><div class="k">market says</div>
         <div class="v">${fmt.p(mk.implied_a)} / ${fmt.p(mk.implied_b)}</div>
-        <div class="s">A / B, after removing the ${fmt.p(mk.overround)} margin from ${mk.odds_a.toFixed(2)} / ${mk.odds_b.toFixed(2)}</div></div>
+        <div class="s">A / B, after removing the ${fmt.p(mk.overround)} margin from ${mk.odds_a.toFixed(2)} / ${mk.odds_b.toFixed(2)} (decimal)</div></div>
       <div class="r"><div class="k">model says</div>
         <div class="v">${fmt.p(r.p_a)} / ${fmt.p(r.p_b)}</div>
         <div class="s">the call above</div></div>
       <div class="r"><div class="k">difference</div>
         <div class="v ${big < 0.02 ? 'agree' : big >= 0.05 ? 'mark' : ''}">${fmt.pts(mk.edge_a)} / ${fmt.pts(mk.edge_b)}</div>
-        <div class="s">${reading}</div></div>
+        <div class="s">${said}</div></div>
     </div>
-    <div class="flag quiet">Measured against Pinnacle's closing line the model is about 0.02 nats <i>behind</i> the market, and all of that gap lives where the two disagree by more than 10 points. A large difference is a reason to look at the player pages, not a price to take.</div>`;
+    <div class="flag quiet">${marketNote()}</div>`;
   })() : '';
+
+  // a call the news moved goes into the news log only when asked: showing
+  // it writes nothing, since the page asks again on every change of a
+  // control (#41, #73).  The public copy stores nothing
+  const record = (r.news || []).length && !STATIC ? `
+    <div class="flag quiet record">
+      <button class="ghost" id="record">record this price</button><span class="recorded" role="status"></span>
+      The news on file moved this call. Recording it keeps the call, the call without the news and the
+      conditions set above in <code>data/news_applied.jsonl</code>, the archive the news weight is to be
+      fitted from; nothing is kept otherwise. Once per match, conditions and day: recording again replaces it.
+    </div>` : '';
 
   return `
     <div class="call">
@@ -443,7 +749,8 @@ function priceHTML(r) {
     ${market}
     <h3>what moved the number</h3>
     <table class="kv">${rows.join('')}</table>
-    ${curveRows ? `<h3>form and run</h3><table class="kv">${curveRows}</table>` : ''}
+    ${record}
+    ${curveRows ? `<h3>the curves, player by player</h3><table class="kv">${curveRows}</table>` : ''}
     ${conf}
     <details class="raw"><summary>raw output — exactly what <code>tennis.py price</code> prints</summary><pre>${esc(r.text.trim())}</pre></details>`;
 }
@@ -497,7 +804,7 @@ function totalsHTML(r) {
     <h3>set scores</h3>
     <table class="data"><tr><th>sets</th><th>p</th><th>winner</th></tr>${sets}</table>
 
-    ${r.curves_note ? `<div class="flag">The form/run curves are <b>not</b> in these numbers. They adjust P(win) directly and there is no principled way to push a match-level shift into per-point serve probabilities. Price and Totals differ by that amount.</div>` : ''}
+    ${r.curves_note ? `<div class="flag">The residual curves are <b>not</b> in these numbers. They adjust P(win) directly and there is no principled way to push a match-level shift into per-point serve probabilities. Price and Totals differ by that amount.</div>` : ''}
     <div class="flag">There are no totals odds on file, so nothing here has been scored against a market. Discrimination was validated against realised scores; the level correction was fitted and validated out of sample.</div>
 
     <details class="raw"><summary>raw output — exactly what <code>tennis.py sim</code> prints</summary><pre>${esc(r.text.trim())}</pre></details>`;
@@ -505,12 +812,46 @@ function totalsHTML(r) {
 
 /* ------------------------------------------------------------- player */
 
+/* What the fitted curves say, as sentences: their sizes come from
+   fitted_curves.json through /api/meta (price.curve_effects -- a bucket's
+   shift in win probability at evens), not from text typed here, which had
+   qualifiers beating their price by "about two points" against a fitted
+   3.5 and lucky losers missing by two against 0.9 (#36, #97). */
+const beat = (who, v) => `${who} ${v >= 0 ? 'beat' : 'miss'} their price by ${fmt.abs(v)} points`;
+function curveSays(name) {
+  const ce = S.meta?.curve_effects?.[name];
+  if (!ce) return '';
+  const bk = ce.buckets || [];
+  if (name === 'entry' && ce.by_code)
+    return `${beat('qualifiers', ce.by_code.Q)} at evens, ${beat('lucky losers', ce.by_code.LL)} (the fitted entry curve)`;
+  if (name === 'home') {
+    const home = bk.find(b => b.lo === 1), away = bk.find(b => b.lo === 0);
+    return home && away ? `${beat('players at home', home.points)} at evens, ${beat('away players', away.points)}` : '';
+  }
+  if (name === 'age' && bk.length > 1) {
+    const n = Object.keys(S.meta.curve_effects).length;
+    return `from ${fmt.pts(bk[0].points)} points under ${bk[0].hi} to ${fmt.pts(bk.at(-1).points)} at ${bk.at(-1).lo} and over, at evens`
+      + (ce.rank === 1 ? ` — the widest of the ${n} fitted curves` : '');
+  }
+  return '';
+}
+
+let cardSeq = 0;
 async function loadPlayer(id) {
   const el = $('#tab-player');
-  el.innerHTML = '<div class="spinner">reading the card…</div>';
+  // the same player again (a control changed): keep the card up until the new one is in
+  if ($('.who-hd', el)?.dataset.id !== id) el.innerHTML = '<div class="spinner">reading the card…</div>';
+  const mine = ++cardSeq;
+  // the call's own inputs for this player: the round, the surface and the
+  // entry code of the side they are on, so the card's curve terms are the
+  // call's (#39)
+  const k = S.a?.id === id ? 'a' : S.b?.id === id ? 'b' : null;
+  const asked = { round: $('#round').value, surface: $('#surface').value,
+                  entry: k ? $('#entry-' + k).value : '' };
   let p;
-  try { p = await api('/api/player', { id, at: $('#at').value.trim() }); }
-  catch (e) { el.innerHTML = `<div class="flag bad">${esc(e.message)}</div>`; return; }
+  try { p = await api('/api/player', { id, at: $('#at').value.trim(), ...asked }); }
+  catch (e) { if (mine === cardSeq) el.innerHTML = `<div class="flag bad">${esc(e.message)}</div>`; return; }
+  if (mine !== cardSeq) return;
 
   const w = p.workload;
   const splits = p.surface_splits.map(s => `
@@ -536,13 +877,18 @@ async function loadPlayer(id) {
     : `<tr><td colspan="9" class="loss">${p.recent_ready ? 'no matches' : 'deriving the workload table (about nine seconds after start-up) — reopen this tab'}</td></tr>`;
 
   const volatile = p.form_sd > S.meta.tour_form_sd;
-  const inA = S.a?.id === p.id, inB = S.b?.id === p.id;
+  const side = k ? k.toUpperCase() : null;
+  const entryNote = asked.entry
+    ? `as set above for ${side} — the call reads the same code`
+    : entryName(w.entry)
+      ? 'from the archive’s rows at this event — the results feed carries the draw prefix since 2026-09-14'
+      : `unknown until they have played here, or until you set it above${side ? ` (${side} entered as)` : ''} — ${curveSays('entry')}`;
   el.innerHTML = `
-    <div class="who-hd">
+    <div class="who-hd" data-id="${esc(p.id)}" data-name="${esc(p.name)}">
       <h2>${esc(p.name)}</h2>
       <span class="rk">#${p.rank} by model rating</span>
-      <button data-pick="a">${inA ? 'is A' : 'set as A'}</button>
-      <button data-pick="b">${inB ? 'is B' : 'set as B'}</button>
+      <button data-pick="a"></button>
+      <button data-pick="b"></button>
     </div>
 
     <div class="rows">
@@ -567,13 +913,14 @@ async function loadPlayer(id) {
       <tr><td>at ${p.tournament ? esc(p.tournament) : 'this event'}</td>
           <td class="num">${p.tournament ? w.event_matches : '—'}</td>
           <td class="note">${p.tournament
-            ? `${w.event_gwp === null ? 'no games yet' : fmt.p(w.event_gwp) + ' of games won'}, ${w.event_sets_lost ?? 0} sets lost, ${w.event_minutes} min`
-            : 'name a tournament above to see the run'}</td></tr>
+            ? `matches here so far${w.event_matches ? `: ${w.event_gwp === null ? 'no games' : fmt.p(w.event_gwp) + ' of games won'}, ${w.event_sets_lost ?? 0} sets lost, ${w.event_minutes} min` : ''}`
+            : 'name a tournament above to see their matches there'}</td></tr>
+      ${p.round ? `<tr><td>round</td><td class="num">${esc(roundName(p.round))}</td>
+          <td class="note">as set above — the call uses the same; a group match leaves out the group's other results</td></tr>` : ''}
       <tr><td>age</td>
           <td class="num">${w.age ? w.age.toFixed(1) : '—'}</td>
-          <td class="note">the largest term in the correction layer — a decaying
-            rating lags a rising player and over-states a falling one; the
-            youngest beat their price, the oldest miss it</td></tr>
+          <td class="note">${curveSays('age') ? curveSays('age') + ': ' : ''}a decaying rating lags a
+            rising player and over-states a falling one</td></tr>
       <tr><td>recent serve level</td>
           <td class="num">${w.form_spw === null || w.form_spw === undefined ? '—' : fmt.sg(w.form_spw)}</td>
           <td class="note">${w.form_spw === null || w.form_spw === undefined
@@ -586,23 +933,21 @@ async function loadPlayer(id) {
             : 'their own history against the model, shrunk — what the serve and return numbers miss about this player'}</td></tr>
       <tr><td>entered as</td>
           <td class="num">${entryName(w.entry) ? esc(entryName(w.entry)) : '—'}</td>
-          <td class="note">${entryName(w.entry)
-            ? 'from the archive’s rows at this event — the results feed carries the draw prefix since 2026-09-14'
-            : 'unknown until they have played here, or until you say — qualifiers beat their price by about two points, lucky losers miss by two'}</td></tr>
+          <td class="note">${entryNote}</td></tr>
       <tr><td>country</td>
           <td class="num">${w.ioc ?? '—'}</td>
           <td class="note">${w.home === 1
-            ? `<b style="color:var(--mark)">playing at home</b> — home players beat their rating by about two points`
+            ? `<b style="color:var(--mark)">playing at home</b> — ${curveSays('home')}`
             : w.home === 0
               ? `away${w.home_km ? ` — ${fmt.n(w.home_km)} km from home` : ''}`
               : 'name a tournament above to see whether this is home'}</td></tr>
       <tr><td>days since their last event</td>
           <td class="num">${w.days_rest ?? '—'}</td>
           <td class="note">${w.comeback
-            ? '<b style="color:var(--mark)">returning from a layoff</b> — 60+ days out with no run here'
+            ? '<b style="color:var(--mark)">returning from a layoff</b> — 60+ days out and no match here yet'
             : w.event_matches ? 'already playing at this event' : 'measured from when that event started'}</td></tr>
       <tr><td>curve adjustment</td><td class="num">${fmt.sg(w.curve_adj)}</td>
-          <td class="note">this player's own shift, before it is made antisymmetric against an opponent</td></tr>
+          <td class="note">this player's own term, from the call's tournament, round, surface and entry code — the call takes it minus the opponent's</td></tr>
     </table>
 
     <h3>surface splits</h3>
@@ -622,15 +967,20 @@ async function loadPlayer(id) {
     <h3>injury and player news</h3>
     <div class="newsbox" id="newsbox"><div class="msg">loading…</div></div>`;
 
+  paintCard();
   renderNews(p.id, p.name);
 
   $$('#tab-player [data-pick]').forEach(btn => btn.onclick = () => {
+    const k = btn.dataset.pick;
     const row = S.roster.find(r => r.id === p.id)
       || { id: p.id, name: p.name, p_vs_avg: p.p_vs_avg, serve: p.serve, ret: p.ret,
            pts: p.pts, form_sd: p.form_sd, matches: p.matches, rank: p.rank };
-    if (!S.roster.some(r => r.id === row.id)) S.roster.push(row);
-    S[btn.dataset.pick] = row;
-    S.next = !S.a ? 'a' : !S.b ? 'b' : (btn.dataset.pick === 'a' ? 'b' : 'a');
+    const done = setSide(k, row);
+    if (done === 'same') return;
+    // the player is on the other side: the button said "swap to", and the two change places
+    if (done === 'other') swapSides();
+    S.focus = row;
+    S.next = !S.a ? 'a' : !S.b ? 'b' : (k === 'a' ? 'b' : 'a');
     paintSlots(); refresh();
     if (S.a && S.b) showTab('price');
   });
@@ -641,6 +991,20 @@ async function loadPlayer(id) {
 /* The one input to the model that is not derived from the archive. It is
    validated on the way in and logged on the way out, and the panel says
    plainly that the weights are a prior rather than a measurement. */
+
+/* The app's two writes, POST /api/news and POST /api/record: JSON, with
+   this run's token (app.py, TOKEN). */
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Tennis-Token': TOKEN },
+    body: JSON.stringify(body),
+  });
+  const j = await res.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+const postNews = body => post('/api/news', body);
 
 async function renderNews(id, name) {
   const box = $('#newsbox');
@@ -662,26 +1026,34 @@ async function renderNews(id, name) {
       ${r.available === false ? '<br><b>marked unavailable — the model will refuse to price them</b>' : ''}
     </div>` : '<div class="msg">nothing on file. An absence of news is itself a reading.</div>';
 
+  // a copy that cannot store anything shows what is on file, not a form
+  // that could only end in an error after it was filled in
+  if (d.read_only) {
+    box.innerHTML = `${current}<div class="flag quiet" style="margin-top:12px">${esc(d.read_only_why || 'read-only')}</div>`;
+    return;
+  }
+
   box.innerHTML = `
     <h4>step 1 · give this prompt to an assistant with a browser</h4>
     <pre id="news-prompt">${esc(d.prompt)}</pre>
     <div class="act">
       <button class="ghost" id="news-copy">copy prompt</button>
-      <span class="msg" id="news-copied"></span>
+      <span class="msg" id="news-copied" role="status"></span>
     </div>
     <h4 style="margin-top:16px">step 2 · paste what it returns</h4>
-    <textarea id="news-json" placeholder='{"player": "${esc(name)}", "as_of": "…", "available": true, "fitness": {…}, "sources": […]}'></textarea>
+    <textarea id="news-json" aria-label="the report the assistant returned, as JSON" placeholder='{"player": "${esc(name)}", "as_of": "…", "available": true, "fitness": {…}, "sources": […]}'></textarea>
     <div class="act">
       <button id="news-save">store report</button>
       ${r ? '<button class="ghost" id="news-clear">clear</button>' : ''}
-      <span class="msg" id="news-msg"></span>
+      <span class="msg" id="news-msg" role="status"></span>
     </div>
     ${current}
     <div class="flag quiet" style="margin-top:12px">These weights are a <b>prior, not a fit</b>.
       Every other number in the model was measured on walk-forward residuals; this one cannot
       be, because no archive exists of what the news said on the morning of each past match.
-      Severity 1 / 2 / 3 move a reference match 2, 6 and 13 points. Every application is
-      logged so it can be measured later.</div>`;
+      Severity 1 / 2 / 3 move a reference match 2, 6 and 13 points. A price a report moved is
+      kept, so this can be measured later, when you record it (the button under the call) or
+      price the match at the command line.</div>`;
 
   $('#news-copy').onclick = async () => {
     try { await navigator.clipboard.writeText(d.prompt); $('#news-copied').textContent = 'copied'; }
@@ -692,22 +1064,18 @@ async function renderNews(id, name) {
     const msg = $('#news-msg');
     msg.className = 'msg'; msg.textContent = 'storing…';
     try {
-      const res = await fetch('/api/news', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, report: $('#news-json').value }),
-      });
-      const j = await res.json();
-      if (j.error) throw new Error(j.error);
+      await postNews({ id, report: $('#news-json').value });
       msg.textContent = 'stored';
       renderNews(id, name); refresh();
     } catch (e) { msg.className = 'msg bad'; msg.textContent = e.message; }
   };
   const cl = $('#news-clear');
   if (cl) cl.onclick = async () => {
-    await fetch('/api/news', { method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, clear: true }) });
-    renderNews(id, name); refresh();
+    const msg = $('#news-msg');
+    try {
+      await postNews({ id, clear: true });
+      renderNews(id, name); refresh();
+    } catch (e) { msg.className = 'msg bad'; msg.textContent = e.message; }
   };
 }
 
@@ -716,25 +1084,31 @@ async function renderNews(id, name) {
 async function loadAbout() {
   const v = await api('/api/variables');
   const m = S.meta, h = m.headline || {};
+  // the status is price.VARIABLES' own: every other one used to print as
+  // "recorded", so h2h (IGNORED) read as kept for later use
   const rows = v.rows.map(r => `
     <tr><td>${esc(r.name)}</td>
-        <td class="num">${r.status === 'LIVE' ? '<b style="color:var(--mark)">LIVE</b>' : '<span class="note">recorded</span>'}</td>
-        <td class="note">${esc(r.note)}</td></tr>`).join('');
+        <td class="num">${r.status === 'LIVE' ? '<b style="color:var(--mark)">LIVE</b>' : `<span class="note">${esc(String(r.status).toLowerCase())}</span>`}</td>
+        <td class="note">${esc(dash(r.note))}</td></tr>`).join('');
 
   const f5 = x => (x === null || x === undefined) ? '—' : Number(x).toFixed(5);
+  // price.market_record: each season's gap and, per disagreement bucket,
+  // that bucket's share of it -- worked out in Python, printed here
   const market = Object.entries(h.market || {}).sort((a, b) => b[0].localeCompare(a[0])).map(([yr, k]) => `
       <tr><td>${esc(yr)}: model, walk-forward</td><td class="num">${f5(k.model)}</td>
-          <td class="note">log loss on ${fmt.n(k.n)} matches joined to Pinnacle closing odds, before the residual curves</td></tr>
+          <td class="note">log loss on ${fmt.n(k.n)} matches joined to Pinnacle closing odds (${esc(k.note || 'before the residual curves')})</td></tr>
       <tr><td>${esc(yr)}: Pinnacle closing, devigged</td><td class="num">${f5(k.closing)}</td>
-          <td class="note">the model is ${Math.abs(k.gap).toFixed(3)} nats ${k.gap > 0 ? 'behind' : 'ahead'}${
-            k.buckets && k.buckets['10%+'] ? `; where they differ by 10+ points (n ${fmt.n(k.buckets['10%+'].n)}) the gap is ${(k.buckets['10%+'].model - k.buckets['10%+'].closing).toFixed(3)}` : ''}</td></tr>`).join('');
+          <td class="note">the model is ${Math.abs(k.gap).toFixed(3)} nats ${k.gap > 0 ? 'behind' : 'ahead'}; by how far the two differ, the share of that gap: ${
+            (k.buckets || []).map(b => `${bucketName(b)} ${b.share === null ? '—' : fmt.pc(b.share)} (n ${fmt.n(b.n)})`).join(', ')}</td></tr>`).join('');
 
   $('#tab-about').innerHTML = `
     <h3>fitted state</h3>
     <table class="kv">
       <tr><td>as of</td><td class="num">${m.asof}</td><td class="note">ratings decay to this day; nothing after it is used</td></tr>
       <tr><td>newest match in the data</td><td class="num">${m.data_end ?? '—'}</td>
-          <td class="note">${m.stale_days > 21 ? `<b style="color:var(--mark)">${m.stale_days} days behind</b> — run update.py` : 'current'}</td></tr>
+          <td class="note">${m.stale_days > 21
+            ? `<b style="color:var(--mark)">${m.stale_days} days behind</b>${STATIC ? ' when this copy was built' : ' — run update.py'}`
+            : 'current'}</td></tr>
       <tr><td>tour average serve</td><td class="num">${m.tour_avg.toFixed(5)}</td><td class="note"></td></tr>
       <tr><td>tour-wide form_sd</td><td class="num">${m.tour_form_sd.toFixed(4)}</td><td class="note">per-player values shrink toward this</td></tr>
       <tr><td>form_scale</td><td class="num">${m.form_scale ?? '—'}</td><td class="note">fitted by backtest.py</td></tr>
@@ -754,7 +1128,7 @@ async function loadAbout() {
           <td class="note">${h.elo_log_loss && h.test_log_loss ? `the model beats it by ${(h.elo_log_loss - h.test_log_loss).toFixed(4)} nats${h.elo_margin_t ? ` (paired t ${h.elo_margin_t.toFixed(1)})` : ''}` : ''}; Elo learns from the same results the ratings do (main tour, qualifying, Challengers) and its K is tuned on the training half — the fair baseline</td></tr>
       ${h.elo_main_log_loss ? `<tr><td>Elo, main-tour results only${h.elo_k_main ? ` (K ${h.elo_k_main})` : ''}</td><td class="num">${f5(h.elo_main_log_loss)}</td>
           <td class="note">the usual published baseline, which never sees a qualifying or Challenger match</td></tr>` : ''}
-      ${market || `<tr><td>against the market</td><td class="num">—</td><td class="note">run <code>python3 tools/odds/m4.py 2025</code> to score against Pinnacle closing</td></tr>`}
+      ${market || `<tr><td>against the market</td><td class="num">—</td><td class="note">${STATIC ? 'no closing-line check in this copy' : 'run <code>python3 tools/odds/m4.py 2025</code> to score against Pinnacle closing'}</td></tr>`}
     </table>
     <div class="flag">The gap to the market is <b>ordering, not calibration</b>: where the model agrees with the market it <i>is</i> the market, and the loss lives in confident disagreement. Read a big disagreement as a question, not an edge.</div>
 
@@ -765,13 +1139,20 @@ async function loadAbout() {
 /* -------------------------------------------------------------- wiring */
 
 function showTab(name) {
-  $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === name));
+  $$('#tabs [role=tab]').forEach(x => {
+    const on = x.dataset.tab === name;
+    x.classList.toggle('on', on);
+    x.setAttribute('aria-selected', on ? 'true' : 'false');
+    x.tabIndex = on ? 0 : -1;
+  });
   $$('.panel').forEach(p => p.classList.toggle('on', p.id === 'tab-' + name));
   if (name === 'about') loadAbout();
 }
 
 let seq = 0;
 async function refresh() {
+  // a price is asked with the surface and format of the event the box names
+  if ($('#at').value.trim() !== S.venue.text) await resolveVenue({ reprice: false });
   pushState();
   const both = S.a && S.b;
   const tabs = { price: $('#tab-price'), totals: $('#tab-totals') };
@@ -779,15 +1160,31 @@ async function refresh() {
     tabs.price.innerHTML = guideHTML();
     $('#example').onclick = example;
     tabs.totals.innerHTML = '<div class="empty">Two players, from the index on the left.</div>';
+    oddsNote(null);
     return;
   }
   const mine = ++seq;
   for (const el of Object.values(tabs)) el.innerHTML = '<div class="spinner">working it out…</div>';
 
+  const asked = conditions();
   try {
-    const r = await api('/api/price', conditions());
+    const r = await api('/api/price', asked);
     if (mine !== seq) return;
     tabs.price.innerHTML = priceHTML(r);
+    oddsNote(r);
+    announce(spoken(r));
+    // the price on screen, with the conditions it was asked with -- not
+    // whatever the controls say by the time the button is pressed
+    const rec = $('#record', tabs.price);
+    if (rec) rec.onclick = async () => {
+      const out = $('.record .recorded', tabs.price);
+      out.textContent = 'recording…';
+      try {
+        const j = await post('/api/record', asked);
+        out.textContent = j.p_a === r.p_a ? 'recorded'
+          : `recorded at ${fmt.p(j.p_a)}: the data changed since this was shown`;
+      } catch (e) { out.textContent = e.message; }
+    };
     const cp = $('.verdict .copy', tabs.price);
     if (cp) cp.onclick = async () => {
       const out = $('.verdict .copied', tabs.price);
@@ -796,7 +1193,11 @@ async function refresh() {
       setTimeout(() => { if (out) out.textContent = ''; }, 2500);
     };
   } catch (e) {
-    if (mine === seq) tabs.price.innerHTML = `<div class="flag bad">${esc(e.message)}</div>`;
+    if (mine === seq) {
+      tabs.price.innerHTML = `<div class="flag bad">${esc(e.message)}</div>`;
+      oddsNote(null);
+      announce(e.message);
+    }
   }
 
   // the simulation costs about half a second, so it runs after the price is on screen
@@ -819,12 +1220,27 @@ function wire() {
   const pick = async () => {
     const typed = q.value;                        // what this Enter is picking
     // a keystroke still pending, or a list built for other text
-    if (rosterTimer || S.rosterQ !== typed.trim()) await loadRoster();
+    const stale = !!rosterTimer || S.rosterQ !== typed.trim();
+    // ↑↓ pressed on that list: its rows are gone, so this Enter picks
+    // nothing -- the new list and its highlight are on screen for the next
+    const arrowedOld = stale && S.arrowed;
+    if (stale) await loadRoster();
+    if (arrowedOld) return;
+    // an empty box picks nothing unless ↑↓ chose a row: a second Enter used
+    // to put the top of the list in the next slot -- "Alcaraz ↵ ↵" priced
+    // Alcaraz v Sinner (#31)
+    if (!typed.trim() && !S.arrowed) {
+      say(`type a name first — or ↑↓ to choose from the list, then ↵ puts them in as ${S.next.toUpperCase()}`);
+      return;
+    }
     const lis = $$('#roster-list li[data-id]');
     const li = lis[S.hi] || lis[0];
     if (!li) return;
     const id = li.dataset.id;
-    if (S.a?.id === id || S.b?.id === id) return;   // already in — nothing to do
+    if (S.a?.id === id || S.b?.id === id) {     // already in — nothing to do
+      say(`${(S.a?.id === id ? S.a : S.b).name} is already ${S.a?.id === id ? 'A' : 'B'} — type the other player's name`);
+      return;
+    }
     choose(id);
     // clear only the name just picked: a fast typist may already be on the
     // next one, and wiping the box ate those keystrokes
@@ -845,27 +1261,42 @@ function wire() {
     }
   });
   ['#surface-filter', '#min-pts', '#sort'].forEach(s => $(s).addEventListener('change', loadRoster));
-  ['#surface', '#best-of', '#round', '#curves', '#entry-a', '#entry-b'].forEach(s => $(s).addEventListener('change', refresh));
+  // set by hand: a tournament that resolves to nothing leaves it alone
+  $('#surface').addEventListener('change', () => { S.auto.surface = false; });
+  $('#best-of').addEventListener('change', () => { S.auto.best_of = false; });
+  // a round chosen now belongs to the event in the box: tied at once, or
+  // at the commit if a new name is still on its way (never the last one's)
+  $('#round').addEventListener('change', () => {
+    S.roundKey = $('#round').value ? PENDING : null;
+    tieRound();
+    // "the round is back to auto" no longer holds once one is chosen
+    if (lastNote && lastNote[3]) venueNote(...lastNote.slice(0, 3), false, lastNote[4]);
+  });
+  ['#surface', '#best-of', '#round', '#curves', '#entry-a', '#entry-b'].forEach(s => $(s).addEventListener('change', () => {
+    refresh();
+    // the Player tab reads the round, the surface and its player's entry
+    // code as the call does (#39), so it is read again when they change
+    const f = S.focus?.id;
+    if (f && (s === '#round' || s === '#surface'
+              || (s === '#entry-a' && S.a?.id === f) || (s === '#entry-b' && S.b?.id === f)))
+      loadPlayer(f);
+  }));
   ['#odds-a', '#odds-b'].forEach(s => {
     let t = null;
     $(s).addEventListener('input', () => { clearTimeout(t); t = setTimeout(refresh, 350); });
   });
-  $('#at').addEventListener('change', () => { applyVenue(); refresh(); if (S.focus) loadPlayer(S.focus.id); });
-  $('#at').addEventListener('input', () => { if (!$('#at').value.trim()) $('#venue-note').textContent = ''; });
+  // the tournament box: resolved after a pause in typing, and at once on ↵,
+  // on leaving it and on a change (a pick from its list)
+  const at = $('#at');
+  at.addEventListener('input', venueSoon);
+  at.addEventListener('change', () => resolveVenue());
+  at.addEventListener('blur', () => resolveVenue());
+  at.addEventListener('keydown', e => { if (e.key === 'Enter') resolveVenue(); });
 
-  $('#swap').onclick = () => {
-    [S.a, S.b] = [S.b, S.a];
-    // the entry codes and the odds belong to the players, so they swap sides too
-    for (const [x, y] of [['#entry-a', '#entry-b'], ['#odds-a', '#odds-b']]) {
-      const ex = $(x), ey = $(y);
-      [ex.value, ey.value] = [ey.value, ex.value];
-    }
-    paintSlots(); refresh();
-  };
+  $('#swap').onclick = () => { swapSides(); paintSlots(); refresh(); };
   $('#clear').onclick = () => {
     S.a = S.b = null; S.next = 'a';
-    $('#entry-a').value = $('#entry-b').value = '';
-    $('#odds-a').value = $('#odds-b').value = '';
+    resetSide('a'); resetSide('b');
     paintSlots(); refresh(); $('#q').focus();
   };
   $$('.slot').forEach(el => el.onclick = () => {
@@ -879,7 +1310,19 @@ function wire() {
   // a link pasted into an open tab changes only the hash: pick the match up from it
   window.addEventListener('hashchange', () => { if (location.hash.length > 1) restore(); });
 
-  $$('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  // the tabs: a click, or ← → (Home, End) between them, as a tab list works
+  const tabs = $$('#tabs [role=tab]');
+  tabs.forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  $('#tabs').addEventListener('keydown', e => {
+    const i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    const j = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i - 1 + tabs.length) % tabs.length,
+                Home: 0, End: tabs.length - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault();
+    showTab(tabs[j].dataset.tab);
+    tabs[j].focus();
+  });
 }
 
 (async function start() {
@@ -887,8 +1330,10 @@ function wire() {
   try {
     await loadMeta();
   } catch (e) {
-    const msg = `<div class="flag">Cannot reach the model server (${esc(e.message)}). Start it with <code>python3 tennis.py app</code> and reload.</div>`;
-    $('#meta').innerHTML = '<span class="warn">server not reachable</span>';
+    const msg = STATIC
+      ? `<div class="flag">The model could not start in this browser (${esc(e.message)}). Reload the page, or try a desktop browser.</div>`
+      : `<div class="flag">Cannot reach the model server (${esc(e.message)}). Start it with <code>python3 tennis.py app</code> and reload.</div>`;
+    $('#meta').innerHTML = `<span class="warn">${STATIC ? 'the model did not start' : 'server not reachable'}</span>`;
     $('#tab-price').innerHTML = msg;
     return;
   }

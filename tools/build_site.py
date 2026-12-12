@@ -17,6 +17,14 @@ and the weather around the as-of date.  The page credits them and is
 read-only (POST routes answer an error).  This writes to OUT, never into
 this repository: the code repository holds no data (NOTICE).
 
+What is NOT published: the player news on file (data/news.json holds the
+reports its owner pasted in, which NOTICE grants nothing to publish -- the
+copy ships an empty store, its questions are asked without them, and its
+page hides the news panel it could not use), and nothing the build asks is
+written to the news log.  The copy runs with price.STATIC set, so its text
+names no command a visitor could not run; the questions here are asked the
+same way, so the checked answers are the copy's own.
+
 Also writes cache/tennis-site-golden.json: the local answers to a fixed set
 of questions, for checking the browser copy against them.
 """
@@ -40,7 +48,14 @@ SITE_SRC = os.path.join(HERE, "site")
 WEATHER_DAYS = 60          # weather kept around the as-of date (prices are for now)
 
 import app                                                      # noqa: E402
+import news as N                                                # noqa: E402
 import price as P                                               # noqa: E402
+
+# the copy's own conditions (see the docstring): no command line, no news
+P.STATIC = True
+_NEWS_ON_FILE = len(N._load())
+N._load = lambda: {}
+N.log_applied = lambda row: False
 
 t0 = time.time()
 app.STATE = app.State(verbose=False)
@@ -84,15 +99,31 @@ for a, b in pairs:
         q = f"a={a}&b={b}&surface={surf}&best_of={bo}" + (f"&at={at}" if at else "")
         qs += [("/api/price", q), ("/api/price", q + "&curves=0"), ("/api/sim", q)]
 # and one pair at the newest event with serve stats, so the in-event update
-# (priced from the shipped pre-event ratings) is among the checked answers
+# (priced from the shipped pre-event ratings) is among the checked answers.
+# Asked without a round it is priced as the event's group stage when every
+# row there is labelled RR (the Davis Cup Finals are), which banks nothing;
+# asked as a knockout match it must bank the run, or the update is broken
+# (#37).  The Totals tab is asked too: it prices from the same inputs.
 _ev = [m for m in S.matches if m.has_stats and _starts and F._day(m.tourney_date) == max(_starts)]
+_banked = None
 if _ev:
     _n = collections.Counter(p for m in _ev for p in (m.w_id, m.l_id))
     (_a, _), (_b, _) = _n.most_common(2)
     if _a in S.book.names and _b in S.book.names:
         from urllib.parse import quote
         _q = f"a={_a}&b={_b}&surface=hard&best_of=3&at={quote(_ev[0].tname)}"
-        qs += [("/api/price", _q), ("/api/price", _q + "&curves=0")]
+        _banked = _q + "&round=KO&curves=0"
+        qs += [("/api/price", _q), ("/api/price", _q + "&curves=0"),
+               ("/api/price", _banked), ("/api/sim", _q + "&round=KO")]
+# the tournament box: every name the page must resolve as the price does
+# (#27), the two spellings of one event (#17), a miss and a blank
+from urllib.parse import quote                                  # noqa: E402
+for _at in ["Rome", "Indian Wells", "Miami", "Monte Carlo", "Madrid", "Canada",
+            "Cincinnati", "Shanghai", "Paris", "Roland-Garros", "Monte-Carlo",
+            "Queen's", "'s-Hertogenbosch", "Winston-Salem", "Halle Open",
+            "Nextgen Finals", "Next Gen Finals", "Davis Cup Finals",
+            "Atlantis Open", ""]:
+    qs.append(("/api/venue", f"at={quote(_at)}"))
 golden = []
 for path, q in qs:
     try:
@@ -102,6 +133,14 @@ for path, q in qs:
     except Exception as e:                                      # noqa: BLE001
         golden.append({"path": path, "q": q, "ok": False, "error": f"{type(e).__name__}: {e}"})
 print(f"asked {len(qs)} questions ({sum(not g['ok'] for g in golden)} errors)")
+if _banked:
+    _g = next(g for g in golden if g["path"] == "/api/price" and g["q"] == _banked)
+    assert _g["ok"] and _g["json"].get("event_update"), (
+        f"the knockout question at the running event banked nothing: {_g}")
+_miss = [g["q"] for g in golden if g["path"] == "/api/venue"
+         and not (g["ok"] and (g["json"]["ok"]
+                               or g["json"]["query"] in ("Atlantis Open", "")))]
+assert not _miss, f"tournament names /api/venue does not resolve: {_miss}"
 
 # ---- the snapshot: the State plus every module cache those questions filled
 SKIP = {("price", "_FP"), ("price", "_FC"), ("weights", "_FP")}   # read from the shipped json
@@ -117,6 +156,12 @@ for name, mod in sorted(sys.modules.items()):
         if (not k.startswith("__") and (name, k) not in SKIP
                 and isinstance(v, (dict, list, set)) and len(v)):
             caches.setdefault(name, {})[k] = v
+# the copy ships neither file these two tables are read from (#44), so they
+# must be in the snapshot: the questions above fill both
+assert caches.get("load", {}).get("BIRTHDAYS"), "the questions left load.BIRTHDAYS empty"
+assert (caches.get("features", {}).get("_TRAITS")
+        or not os.path.exists("data/player_traits.json")), \
+    "the questions never read data/player_traits.json into features._TRAITS"
 w = caches.get("weather", {}).get("_C")
 if w:
     asof = P.asof_date(S.book)
@@ -150,11 +195,16 @@ text, binary = {}, {}
 for fn in sorted(os.listdir(ROOT)):
     if fn.endswith(".py"):
         text[fn] = open(fn, encoding="utf-8").read()
+# Not data/birthdays.json or data/player_traits.json: the snapshot already
+# holds both tables (load.BIRTHDAYS, features._TRAITS), and their loaders
+# return early when those are filled -- 1.7 MB of every first visit (#44).
 for fn in ["fitted_params.json", "fitted_curves.json", "tour_avg.json", "confidence_model.json",
-           "gamesgrid.json", "data/news.json", "data/player_traits.json", "data/birthdays.json",
-           "data/market_check.json"]:
+           "gamesgrid.json", "data/market_check.json"]:
     if os.path.exists(fn):
         text[fn] = open(fn, encoding="utf-8").read()
+text["data/news.json"] = "{}"           # never the owner's reports (docstring)
+if _NEWS_ON_FILE:
+    print(f"news: {_NEWS_ON_FILE} report(s) on file stay local; the copy ships none")
 for fn in ["matchgrid.npz"]:
     binary[fn] = base64.b64encode(open(fn, "rb").read()).decode("ascii")
 text["web_boot.py"] = open(os.path.join(SITE_SRC, "web_boot.py"), encoding="utf-8").read()
@@ -170,6 +220,13 @@ html = html.replace('<script src="/app.js"></script>',
 assert 'src="static-api.js"' in html, "web/index.html no longer loads /app.js the way this expects"
 credits = open(os.path.join(SITE_SRC, "credits.html"), encoding="utf-8").read()
 html = html.replace("</body>", credits + "\n</body>")
+# the news panel stores a report on its owner's machine; here it could only
+# end in the 405 static-api.js answers, after the visitor had filled it in
+# (two rules: a browser without :has() drops a whole rule that uses it)
+html = html.replace("</head>", "<style>#newsbox { display: none !important; }\n"
+                    "h3:has(+ #newsbox) { display: none !important; }</style>\n"
+                    "</head>", 1)
+assert "#newsbox" in html, "web/index.html has no </head> to put the copy's style in"
 open(os.path.join(OUT, "index.html"), "w", encoding="utf-8").write(html)
 for fn in ("style.css", "app.js"):
     shutil.copy(os.path.join("web", fn), os.path.join(OUT, fn))
