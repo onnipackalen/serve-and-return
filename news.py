@@ -48,8 +48,9 @@ Sourcing scales everything (confirmed 1.0, reported 0.65, speculative 0.30),
 a report decays with a 21-day half-life, and it is halved again once the
 player has completed two matches since it was filed.
 
-**Every application is logged** to data/news_applied.jsonl with the price
-before and after. That is what makes this fittable later: once a few hundred
+**Every application to a live price is logged** to data/news_applied.jsonl
+with the price before and after (a dated price is a replay, not the
+morning of a match, so it is not). That is what makes this fittable later: once a few hundred
 matches have been priced with news attached, the log plus results is a
 dataset and `news_w` becomes a measured parameter instead of a chosen one.
 Until then, treat it as an opinion the model is willing to hold, not a
@@ -344,9 +345,27 @@ def validate(rec):
 def add(rec, pid, name):
     validate(rec)
     d = _load()
-    d[pid] = dict(rec, player=name, _stored=dt.date.today().isoformat())
+    d[pid] = dict(rec, player=name, _stored=dt.date.today().isoformat(),
+                  _matches=completed(pid))
     _save(d)
     return d[pid]
+
+
+def completed(pid):
+    """How many completed matches the log holds for `pid` now, or None.
+
+    Stored with a report (`_matches`), so a live price can count the
+    matches completed since it was filed as the growth of this number.
+    Counting by date cannot: the archive dates every match of an event by
+    the event's start, so a report filed mid-event never saw the rest of
+    that event counted against it (until 2026-12-12).
+    """
+    try:
+        import features as F
+        return sum(1 for m in F.match_log()
+                   if pid in (m.w_id, m.l_id) and m.completed)
+    except Exception:                                          # noqa: BLE001
+        return None
 
 
 def clear(pid):
@@ -390,7 +409,11 @@ def weight(rec, form_sd, asof_day, played_since=0, scale=1.0):
     else in the model.  A fitness report has a 21-day half-life, and
     completed matches since it was filed are evidence against it -- a
     player who has since won two matches is not the player the report
-    described.
+    described.  The age is counted to `asof_day`, the day being priced
+    (price.news_day: today for a live price, the date for a dated one); a
+    report filed after that day is the caller's to skip (price.news_adjust
+    does), as it did not exist yet.  `scale` (news_w) scales all three
+    levers -- until 2026-12-12 the retirement risk ignored it.
     """
     if rec is None:
         return 0.0, 0.0, None
@@ -430,7 +453,7 @@ def weight(rec, form_sd, asof_day, played_since=0, scale=1.0):
     k = src * decay * scale
     d_s, d_r = -s_pts / 100.0 * k, -r_pts / 100.0 * k
     var_x = 1.0 + (var_x - 1.0) * k
-    retire = retire * src * decay
+    retire = retire * k
 
     # non-fitness circumstances move both sides evenly and much less: they
     # are softer evidence about a smaller effect -- a tenth of a point of

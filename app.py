@@ -71,7 +71,10 @@ class State:
     features' match log).  Those caches are warmed here, on one thread,
     before the server accepts anything -- lazily racing two threads into
     `_load()` is the kind of bug that shows up once a month and never
-    reproduces.
+    reproduces.  Two slow ones are built in the background instead, each
+    once: features.build, which only the player page reads, and the
+    pre-event ratings of every running event (Book.before), which a price
+    there that arrives first waits for under price._DERIVE_LOCK.
     """
 
     def __init__(self, verbose=True):
@@ -107,6 +110,22 @@ class State:
         self.feats = None
         self.feats_error = None
         threading.Thread(target=self._build_feats, daemon=True).start()
+        # every price at a running event is priced from the ratings before
+        # it began (price.Book.before), a derivation of ~5 s the first time
+        # after a refit.  Until 2026-12-12 the first price there paid it,
+        # holding the derivation lock; tools/build_site.py ships the same
+        threading.Thread(target=self._warm_before, daemon=True).start()
+
+    def _warm_before(self):
+        """Book.before for each event that started in the 21 days to the
+        ratings' day (features.event_rows' window), oldest first."""
+        try:
+            for d in sorted({F._day(m.tourney_date) for m in self.matches
+                             if 0 <= self.book.asof - F._day(m.tourney_date)
+                             <= 21}):
+                self.book.before(d)
+        except Exception:                                      # noqa: BLE001
+            traceback.print_exc()
 
     def _build_feats(self):
         try:
@@ -377,14 +396,17 @@ def _recent(pid, limit=12):
 
 
 def _conditions(q, day):
-    """Air density for this request, from a tournament or from raw numbers."""
+    """Air density for this request, from a tournament or from raw numbers.
+    Priced on STATE.book, which is live: a running event that started after
+    its day takes its first day's weather, as event_context banks it."""
     tournament = (q.get("at", [""])[0] or "").strip() or None
     def num(k):
         v = (q.get(k, [""])[0] or "").strip()
         return float(v) if v else None
     return tournament, P.resolve_conditions(
         tournament, day, temp_c=num("temp_c"), elevation_m=num("elevation_m"),
-        humidity=num("humidity"), indoor=P._truthy(q.get("indoor", [None])[0]))
+        humidity=num("humidity"), indoor=P._truthy(q.get("indoor", [None])[0]),
+        live=STATE.book.live)
 
 
 def _pair(q):
@@ -405,12 +427,19 @@ def api_price(q):
     tournament, (dens, dens_why) = _conditions(q, book.asof)
 
     a, b = _cand(a_id), _cand(b_id)
-    # how each player got into the draw -- the results feed cannot say, so
-    # the page asks; "" means unknown, never "main draw"
+    # how each player got into the draw, when the page says.  "" is not
+    # given: the code is read off the player's rows at the event (a blank
+    # one there is the main draw, as build() reads it), and is unknown --
+    # never guessed -- before his first match there
+    # (price.workload_inputs)
     entry = tuple((q.get(k, [""])[0].strip() or None)
                   for k in ("entry_a", "entry_b"))
-    # the stage of the event: "" works it out (features.group_match), "RR"
-    # a group match, "KO" a knockout one
+    # the round being priced, read by price.normalise_round (an unknown
+    # spelling is a 400): "" works the stage out (features.group_match),
+    # "RR" is a group match, "KO" a knockout one whose round is not given,
+    # and an exact round (R128 ... F, BR) banks only the rounds before it
+    # and says whether a player with no logged match here has played one
+    # already (features.round_says_played)
     rnd = q.get("round", [""])[0].strip().upper() or None
     cadj, detail = (P.curve_adjustment(a_id, b_id, book.asof, tournament,
                                        entry=entry, surface=surface, rnd=rnd)
@@ -585,9 +614,15 @@ def api_news(q):
     name = STATE.book.names[pid]
     rec = N.get(pid)
     detail = None
-    if rec:
-        ds, dr, det = N.weight(rec, STATE.book.form_sd(pid), STATE.book.asof)
-        detail = dict(det or {}, d_serve=ds, d_ret=dr)
+    # what a price applies now (price.news_effect: the same age, matches
+    # since and news_w).  Until 2026-12-12 this weighed the report itself,
+    # aged to the refit day with no matches since.  None for a report that
+    # moves nothing (a clean bill, severity 0) or is dated after today --
+    # an empty effect broke the panel, which reads its decay
+    got = P.news_effect(STATE.book, pid) if rec else None
+    if got and got[3]:
+        _rec, ds, dr, det = got
+        detail = dict(det, d_serve=ds, d_ret=dr)
     return {"id": pid, "name": name,
             "prompt": N.prompt_for(name, str(P.asof_date(STATE.book))),
             "report": rec, "effect": detail,

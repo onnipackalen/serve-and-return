@@ -308,7 +308,7 @@ function priceHTML(r) {
         r.event_update ? 'before this event, plus its matches so far'
                        : 'before this event — every match here is priced from there, as in the walk-forward');
   if (r.event_why === 'group stage')
-    row('in-event update', 'off', 'group stage: a round-robin match is priced without its group\'s other results, as the walk-forward does (it cannot tell their order) — set round to knockout for a semi-final');
+    row('in-event update', 'off', 'group stage: a round-robin match is priced without its group\'s other results, as the walk-forward does (it cannot tell their order) — for a knockout match set the round (semi-final, say; knockout when unsure)');
   else if (r.event_why === 'no serve stats')
     row('in-event update', 'off', 'the matches here carry no serve stats, so there is nothing to bank');
   (r.event_update || []).forEach(e =>

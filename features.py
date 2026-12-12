@@ -663,7 +663,7 @@ def match_log(y0=2015, y1=None):
 
 
 def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
-                  seeded=None, surface=None, rnd=None):
+                  seeded=None, surface=None, rnd=None, live=None, start=None):
     """Workload for a player being priced TODAY, not inside a stored match.
 
     matches_28d needs only a date.  The dominance terms need to know which
@@ -672,27 +672,65 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     None for anything that cannot be established rather than a zero, so the
     caller can tell "no run yet" from "did not look".
 
+    Every date window is anchored where build() anchors it, at the START of
+    the event being priced: `start` when the caller knows it (price.
+    workload_inputs reads it off the event's logged rows before the round
+    cap drops them), else the start of the event's logged rows -- anyone's,
+    not only this player's -- else, when the event has logged nothing yet,
+    asof_day or the player's last logged match day, whichever is later.
+    Until 2026-12-12 form_spw, age, days_rest and the layoff were anchored
+    at asof_day, which for a live price is weights.json's day, and
+    matches_28d at the start only once this player had a match here: a
+    refit in mid-event moved the curve inputs off the ones the curves were
+    fitted and scored on (rule 19).  asof_day itself only says which
+    edition of the event is running (event_rows).
+
     `entry` / `seeded` are how the player got into THIS draw, supplied by
-    the caller (a --entry flag, an app control): the archive records them on
-    every row but the live results feed carries neither, so a first-round
-    qualifier is invisible to the log.  Without them they are read off the
-    player's earlier matches at this event when those rows carry a code,
-    else None -- never guessed.  `surface` selects the surface-specific
+    the caller (a --entry flag, an app control), since a first-round
+    qualifier is invisible to the log until he has played.  Without them
+    they are read off the player's logged rows at this event, where a blank
+    code is the main draw, as build() reads it (ENTRY); with no row there
+    yet, None -- never guessed.  `surface` selects the surface-specific
     residual trait.
 
     `rnd` is the round being priced, when known.  A round-robin match sees
     none of its own group's other matches, exactly as build() and the
     walk-forward treat it (group_match); without a round, a match at an
-    event that has logged only group matches so far is taken to be one.
+    event that has logged only group matches so far is taken to be one.  A
+    knockout round also says whether a player with no logged match here has
+    played one already (round_says_played), which decides the layoff and
+    `comeback`.
+
+    `live`: the log holds only what has been played (event_rows), so an
+    edition of the event that started after asof_day is the running one --
+    weights.json older than the event.  Default: True when no log is passed
+    (the log as it stands is a live read), else False.
     """
+    if live is None:
+        live = matches is None
     matches = matches if matches is not None else match_log()
     mine = [m for m in matches if pid in (m.w_id, m.l_id)]
-    rows = event_rows(tournament, asof_day, matches) if tournament else []
+    rows = (event_rows(tournament, asof_day, matches, live=live)
+            if tournament else [])
     group = group_match(rnd, rows)
     # this player's rows at the event, before any group filtering: how they
     # got into the draw is the same in every one of them, so a group match
     # may read it off the group's other rows (it is not a result)
     at_event = [m for m in rows if pid in (m.w_id, m.l_id)]
+    # THE day of this price, for every window below: build() anchors them
+    # all at its row's date, the event's start (the archive dates every
+    # round of an event alike)
+    if start is None and rows:
+        start = min(_day(m.tourney_date) for m in rows)
+    if start is not None:
+        ref = start
+    else:
+        # nothing logged at the event: the price's own day, but never
+        # before the player's last logged match -- the log can be newer
+        # than weights.json (update.py run, the refit not yet), and ending
+        # the windows before his last event would read his rest off the
+        # one before it, a false comeback
+        ref = max([asof_day] + [_day(m.tourney_date) for m in mine])
     out = {"matches_28d": 0, "event_gwp": None, "event_sets_lost": None,
            "event_matches": 0, "event_minutes": 0,
            "days_rest": None, "layoff_days": 0, "comeback": 0,
@@ -743,28 +781,30 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
         # form_spw, the run and the layoff), so this does too
         rr_ids = {id(m) for m in rows if m.rnd == "RR"}
         mine = [m for m in mine if id(m) not in rr_ids]
-    # age and recent serve level, derived exactly as build() derives them so
-    # a live price and a fitted residual mean the same thing.  build() reads
-    # them off the match row; here there is no match row, so age comes off
-    # the most recent one plus the time since, which is the same arithmetic
-    # load.fill_ages uses.
+    # Age, derived exactly as build() derives it so a live price and a
+    # fitted residual mean the same thing.  build() reads it off the match
+    # row; here there is no match row, so it comes off the shared birthday
+    # -- not one row's age: load.fill_ages takes the MEDIAN implied birthday
+    # over every row that carries an age, and reading a single row instead
+    # would import that row's rounding.  The birthday needs no logged match:
+    # until 2026-12-12 age was set only when the player had one, so a
+    # debutant, and a group player whose only rows were the group's (the
+    # 2026-12-10 group filter above), had none live and one in build().
+    from load import birthdays
+    b = birthdays().get(pid)
+    if b is not None:
+        out["age"] = (ref - b) / 365.25
+    elif mine:
+        last = max(mine, key=lambda m: m.tourney_date)
+        a = last.w_age if last.w_id == pid else last.l_age
+        if a is not None:
+            out["age"] = a + (ref - _day(last.tourney_date)) / 365.25
     if mine:
-        # the shared birthday, not one row's age: load.fill_ages takes the
-        # MEDIAN implied birthday over every row that carries an age, and
-        # reading a single row instead would import that row's rounding
-        from load import BIRTHDAYS
-        b = BIRTHDAYS.get(pid)
-        if b is not None:
-            out["age"] = (asof_day - b) / 365.25
-        else:
-            last = max(mine, key=lambda m: m.tourney_date)
-            a = last.w_age if last.w_id == pid else last.l_age
-            if a is not None:
-                out["age"] = a + (asof_day - _day(last.tourney_date)) / 365.25
+        # recent serve level, over build()'s windows ending at the start
         hist = [(m.tourney_date,
                  (m.w_svpt, m.w_won) if m.w_id == pid else (m.l_svpt, m.l_won))
                 for m in mine if m.has_stats]
-        out["form_spw"] = _live_form_spw(hist, asof_day)
+        out["form_spw"] = _live_form_spw(hist, ref)
 
     if tournament and out["ioc"]:
         from venues import country as _host, home_distance_km
@@ -786,29 +826,34 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     # you could trust.
     # everything that is not part of the current run counts as "before" --
     # matching on the event NAME alone would push a previous year's edition
-    # of the same tournament out of the history and overstate the layoff
+    # of the same tournament out of the history and overstate the layoff --
+    # up to the event's start: build() has nothing later, and a row dated
+    # after it (another event, logged after weights.json's day) made the
+    # rest negative
     here_ids = {id(m) for m in here}
-    prev = [m for m in mine if id(m) not in here_ids]
+    prev = [m for m in mine
+            if id(m) not in here_ids and _day(m.tourney_date) <= ref]
     # matches_28d exactly as build() counts it: matches at OTHER events in
     # the 28 days before THIS event started.  Until 2026-11-11 it counted
     # every match in the 28 days before today, this event's included, so a
     # player three rounds into an event read as match-fit on a live price
     # and as cold in the residuals the matches_28d curve and the confidence
     # band were fitted on (rule 19, again).
-    ref = _day(here[0].tourney_date) if here else asof_day
     out["matches_28d"] = sum(1 for m in prev
                              if 0 <= ref - _day(m.tourney_date) <= 28)
     if prev:
         last = max(_day(m.tourney_date) for m in prev)
-        out["days_rest"] = asof_day - last
-    if not here:
+        out["days_rest"] = ref - last
+    # the event is logged when its start is known -- from the caller too:
+    # an opening-round price keeps none of the event's rows in the log
+    if not here and not (tournament and round_says_played(
+            rnd, start is not None,
+            lambda: prior_edition(tournament, ref, matches))):
         out["layoff_days"] = out["days_rest"] or 0
         out["comeback"] = 1 if out["layoff_days"] >= 60 else 0
 
     for m in at_event:
-        # entry / seed off a row at this event that carries one (archive
-        # rows do; the results feed leaves both blank, which is "unknown",
-        # not "main draw")
+        # entry / seed off a row at this event that carries one
         won = m.w_id == pid
         code = m.w_entry if won else m.l_entry
         seed = m.w_seed if won else m.l_seed
@@ -816,6 +861,14 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
             out["entry"] = ENTRY.get(code, 6)
         if out["seeded"] is None and seed:
             out["seeded"] = 1
+    if out["entry"] is None and at_event:
+        # rows here and none carries a code: a direct entrant, the main
+        # draw, which is what build() reads a blank code as.  Until
+        # 2026-12-12 this stayed None, so after a player's first match the
+        # entry curve fell back to "unknown" for the 80% of the field that
+        # entered directly, and a qualifier's edge over one was c(Q) where
+        # the fit has c(Q) - c(main)
+        out["entry"] = ENTRY[""]
     if not here:
         return out
     gw = gl = sl = mins = 0
@@ -833,15 +886,87 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     return out
 
 
-def event_rows(tournament, asof_day, matches=None):
+# the knockout rounds, in ROUND_ORDER
+KO_ROUNDS = ("R128", "R64", "R32", "R16", "QF", "SF", "F")
+
+
+def prior_edition(tournament, before_day, matches=None):
+    """The logged rows of this event's latest edition that started more
+    than 21 days before before_day (event_rows' window), or []."""
+    key = event_key(tournament)
+    matches = matches if matches is not None else match_log()
+    eds = defaultdict(list)
+    for m in matches:
+        if event_key(m.tname) == key:
+            d = _day(m.tourney_date)
+            if d < before_day - 21:
+                eds[d].append(m)
+    return eds[max(eds)] if eds else []
+
+
+def round_says_played(rnd, logged, prior=()):
+    """Has a player with NO logged match at this event played one here
+    already, going by the round being priced?
+
+    build() sets comeback (and the layoff) only on a player's first match at
+    an event.  Live, the log often lacks the running event -- the feed is
+    weekly -- and until 2026-12-12 every round was then taken for the
+    player's first: comeback fired in an R16 or a quarter-final, and the
+    band dropped a level, for about 6% of the matches priced in an event
+    week (FAIR -> LOW).
+
+    When the event IS logged (`logged`: it has a row, this round's or an
+    earlier one's), the log says who has played, as it does for build():
+    never, here -- a player in it with no row had a bye.
+    When it is not, the round decides, against the opening round of the
+    event's previous edition (`prior`: its rows, or a callable returning
+    them, read only when needed):
+      - any knockout round after the opening one: played.  One round after
+        it can be a seed's first match after a bye, but with a 60-day
+        layoff behind them the players that deep had mostly won the opener
+        (2024-26: 159 such R16 players at 28-draws, 31 seeds with a bye);
+      - a knockout round after a group stage, or a bronze match: played;
+      - a quarter-final or later with no edition on file: played (the
+        smallest draw opens at R32, and a bye skips one round);
+      - the opening round, no round, KO, RR or qualifying: not played.
+    On 2016-26 knockout rows priced from a log lacking their event, live
+    comeback disagrees with build() on 275 player-rows of 55,242 instead of
+    2,213 (2024-26: 47 of 15,880 instead of 576).
+    """
+    if logged:
+        return False
+    r = str(rnd).strip().upper() if rnd else ""
+    if r == "BR":
+        return True
+    if r not in KO_ROUNDS:
+        return False
+    prior = prior() if callable(prior) else prior
+    if any(m.rnd == "RR" for m in prior):
+        return True
+    ko = [ROUND_ORDER[m.rnd] for m in prior if m.rnd in KO_ROUNDS]
+    if not ko:
+        return r in ("QF", "SF", "F")
+    return ROUND_ORDER[r] > min(ko)
+
+
+def event_rows(tournament, asof_day, matches=None, live=False):
     """Every logged match at this event (event_key) whose event started in
-    the 21 days up to asof_day -- the event as it stands on that day."""
+    the 21 days up to asof_day -- the event as it stands on that day.
+
+    `live`: the log holds only what has been played, so an edition that
+    started AFTER asof_day is the running one too.  A live Book's asof_day
+    is weights.json's day, and between update.py and the refit the log can
+    hold an event that started after it; until 2026-12-12 that event was
+    invisible to the in-event update and to the curve inputs, its matches
+    logged or not, with no word of it.  A dated price must leave `live`
+    off: its log runs past its day."""
     if not tournament:
         return []
     key = event_key(tournament)
     matches = matches if matches is not None else match_log()
     return [m for m in matches if event_key(m.tname) == key
-            and 0 <= asof_day - _day(m.tourney_date) <= 21]
+            and asof_day - 21 <= _day(m.tourney_date)
+            and (live or _day(m.tourney_date) <= asof_day)]
 
 
 def group_match(rnd, rows):
@@ -985,39 +1110,205 @@ def _gate(matches):
             print(f"  live pricing supplies all {len(need)} fitted curve "
                   f"inputs: {', '.join(sorted(need))}")
 
-        # and they must MEAN the same thing.  age, home and matches_28d are
-        # unambiguous; form_spw legitimately differs, because build sees a
-        # match log with the match removed and live sees one without it yet.
-        seq = sorted(matches, key=lambda m: (m.tourney_date,
-                                             SEQ_ORDER.get(m.rnd, 9)))
-        checked = disagree = 0
-        for m in seq[-4000::37]:
-            for pid in (m.w_id, m.l_id):
-                f = row(feats, m, pid)
-                if not f or f.get("age") is None:
-                    continue
-                lw = live_workload(pid, _day(m.tourney_date), m.tname, matches)
-                checked += 1
-                # the source stores age to one decimal, so 0.1 y IS the
-                # precision; anything inside it is the file rounding, not
-                # two derivations disagreeing
-                if lw["age"] is None or abs(lw["age"] - f["age"]) > 0.1:
-                    disagree += 1
-                elif lw["home"] != f["home"]:
-                    disagree += 1
-                elif lw["matches_28d"] != f["matches_28d"]:
-                    disagree += 1
-        print(f"  live vs build agree on age, home and matches_28d: "
-              f"{checked - disagree:,}/{checked:,}")
-        if disagree:
-            print(f"  FAIL {disagree} disagreements")
-            bad += 1
+        # and they must MEAN the same thing -- every row of the window,
+        # each priced from the log as it stood before it (_gate_live)
+        bad += _gate_live(matches, feats)
 
     print(f"  {len(feats):,} player-match rows derived")
     print(f"  opening rounds with no prior event matches : "
           f"{sum(1 for _k, v in firsts if v['event_matches'] == 0):,}/{len(firsts):,}")
     print(f"  finals with prior event matches            : "
           f"{len(finals) - len(off) if len(finals) else 0:,}/{len(finals):,}")
+    return bad
+
+
+# the inputs _gate_live compares: the six curves' (resid_prior is a file
+# read, the same both ways), the band's (matches_28d, comeback), and the run
+GATE_INPUTS = ("age", "home", "matches_28d", "form_spw", "entry", "days_rest",
+               "comeback", "event_matches", "event_gwp", "event_sets_lost")
+GATE_WINDOW = 4000      # matches, the newest
+
+
+def _gate_live(matches, feats):
+    """Live pricing (live_workload) against build(), on EVERY row of the
+    newest GATE_WINDOW matches -- not a stride.  Until 2026-12-12 this
+    sampled one match in 37, so whether it passed depended on how many rows
+    the last refresh had appended: 27 of the 37 alignments held a real
+    disagreement, and the run that shipped the group filter happened to
+    miss all 52 of the group players it had taken the age from.
+
+    Each match is priced from the log as a live price before it would see
+    it: every match before it in build()'s order (seq).  live_workload
+    reads only the player's own rows and the event's (this edition and its
+    previous one), so it is handed just those; a sample is re-priced from
+    the whole log to keep that true.  Four ways:
+      at the start  asof = the event's start, build()'s own day;
+      +3 days       a refit after the event began, as weights.json is
+                    mid-event: every window must still end at the start;
+      -3 days       weights.json older than the event (update.py run, the
+                    refit not yet): its logged matches must still count;
+      not logged    the log lacks the event, as the weekly feed does while
+                    it runs: comeback, the band's input, decided by the
+                    round (round_says_played).
+    The +3/-3 cases need the event's start, so they take rows whose event
+    has logged a match already.  The not-logged case tolerates 1% (a seed
+    whose first match follows a bye cannot be told from the round); the
+    others none.
+
+    Rows the DATA leaves inconsistent are counted, not compared: a
+    debutant's nationality (it is on his first row, which no live price can
+    read), a player with two entry codes at one event, and a player whose
+    rows at one event carry two ids (build() keys an event by id and live
+    pricing by name; load.py's merge, review 2026-12-11 #16).
+    """
+    from bisect import bisect_left
+    seq = sorted(matches, key=lambda m: (m.tourney_date,
+                                         SEQ_ORDER.get(m.rnd, 9)))
+    lo = max(0, len(seq) - GATE_WINDOW)
+    byp, byk = defaultdict(list), defaultdict(list)
+    tids, codes = defaultdict(set), defaultdict(set)
+    for i, m in enumerate(seq):
+        k = (event_key(m.tname), m.tourney_date)
+        byp[m.w_id].append(i)
+        byp[m.l_id].append(i)
+        byk[k[0]].append(i)
+        for pid, code in ((m.w_id, m.w_entry), (m.l_id, m.l_entry)):
+            tids[k + (pid,)].add(m.tid)
+            codes[k + (pid,)].add(code or "")
+
+    def log_for(m, pid, upto):
+        a, b = byp[pid], byk[event_key(m.tname)]
+        idx = set(a[:bisect_left(a, upto)]) | set(b[:bisect_left(b, upto)])
+        return [seq[j] for j in sorted(idx)]
+
+    def differ(f, w, name, debutant, coded):
+        a, b = f.get(name), w.get(name)
+        if name == "home" and debutant:
+            return False
+        if name == "entry" and not coded:
+            return False
+        if name == "age":
+            # the archive stores age to one decimal and build() reads it
+            # off the row; live derives it from the birthday (fill_ages's
+            # table).  A row whose age was filled from that table -- every
+            # row since 2026-05-25 -- must match exactly
+            tol = 0.1 if a is not None and abs(a * 10 - round(a * 10)) \
+                < 1e-6 else 1e-9
+            return (a is None) != (b is None) or (
+                a is not None and abs(a - b) > tol)
+        if name in ("form_spw", "event_gwp"):
+            return (a is None) != (b is None) or (
+                a is not None and abs(a - b) > 1e-9)
+        if name == "event_sets_lost":
+            return (a or 0) != (b or 0)     # 0 and "no run yet"
+        return a != b
+
+    n = {"start": 0, "+3": 0, "-3": 0, "stale": 0}
+    off = {k: defaultdict(int) for k in n}
+    ex = {}
+    split, nsplit, deb, twocodes, rows_n = set(), 0, 0, set(), 0
+    cover = defaultdict(int)
+    guard = guard_bad = 0
+    for i in range(lo, len(seq)):
+        m = seq[i]
+        d = _day(m.tourney_date)
+        ek = (event_key(m.tname), m.tourney_date)
+        start_known = any(seq[j].tourney_date == m.tourney_date
+                          for j in byk[ek[0]][:bisect_left(byk[ek[0]], i)])
+        for pid in (m.w_id, m.l_id):
+            f = row(feats, m, pid)
+            if len(tids[ek + (pid,)]) > 1:
+                split.add((m.tname, m.tourney_date[:4],
+                           "/".join(sorted(tids[ek + (pid,)]))))
+                nsplit += 1
+                continue
+            rows_n += 1
+            log = log_for(m, pid, i)
+            debutant = not any(pid in (x.w_id, x.l_id) for x in log)
+            deb += debutant
+            at_ev = any(pid in (x.w_id, x.l_id) and x.tourney_date ==
+                        m.tourney_date and event_key(x.tname) == ek[0]
+                        for x in log)
+            coded = at_ev and len(codes[ek + (pid,)]) == 1
+            if at_ev and len(codes[ek + (pid,)]) > 1:
+                twocodes.add((m.tname, m.tourney_date[:4], pid))
+            if m.rnd == "RR":
+                cover["group"] += 1
+            if at_ev:
+                cover["after a first match"] += 1
+            if (m.level == "G" or (m.draw_size or 0) > 64) and \
+                    ROUND_ORDER.get(m.rnd, 0) >= 4:
+                cover["second week"] += 1
+            ways = [("start", d)]
+            if start_known:
+                ways += [("+3", d + 3), ("-3", d - 3)]
+            for way, asof in ways:
+                w = live_workload(pid, asof, m.tname, log, rnd=m.rnd,
+                                  live=True)
+                n[way] += 1
+                if way == "start" and (i - lo) % 50 == 0:
+                    # the whole log as it stood must give the same answer
+                    guard += 1
+                    if live_workload(pid, asof, m.tname, seq[:i],
+                                     rnd=m.rnd, live=True) != w:
+                        guard_bad += 1
+                hit = [k for k in GATE_INPUTS
+                       if differ(f, w, k, debutant, coded)]
+                for k in hit:
+                    off[way][k] += 1
+                    ex.setdefault((way, k), (m.tname, m.tourney_date,
+                                             m.rnd, pid, f.get(k), w.get(k)))
+                off[way]["rows"] += bool(hit)
+            if m.rnd in KO_ROUNDS or m.rnd == "BR":
+                stale = [x for x in log if x.tourney_date < m.tourney_date]
+                w = live_workload(pid, d, m.tname, stale, rnd=m.rnd,
+                                  live=True)
+                n["stale"] += 1
+                if (w["comeback"] or 0) != (f.get("comeback") or 0):
+                    off["stale"]["comeback"] += 1
+                    off["stale"]["rows"] += 1
+                    ex.setdefault(("stale", "comeback"), (
+                        m.tname, m.tourney_date, m.rnd, pid,
+                        f.get("comeback"), w["comeback"]))
+    bad = 0
+    print(f"  live vs build on every row of the newest {len(seq) - lo:,} "
+          f"matches ({rows_n:,} player-rows from {seq[lo].tourney_date}), "
+          f"each priced from the log as it stood before it:")
+    for way, what in (("start", "at the event's start"),
+                      ("+3", "a refit 3 days after it"),
+                      ("-3", "weights.json 3 days older than it"),
+                      ("stale", "the event not logged (comeback)")):
+        o = off[way]
+        print(f"    {what:<34} {n[way] - o['rows']:>6,}/{n[way]:<6,} agree"
+              + (f"  -- {dict((k, v) for k, v in o.items() if k != 'rows')}"
+                 if o["rows"] else ""))
+        limit = 0.01 * n[way] if way == "stale" else 0
+        if o["rows"] > limit:
+            for (w2, k), e in sorted(ex.items()):
+                if w2 == way:
+                    print(f"      e.g. {k}: {e[0]} {e[1]} {e[2]} player "
+                          f"{e[3]}: build {e[4]!r}, live {e[5]!r}")
+            print(f"  FAIL {o['rows']} live rows {what} disagree with "
+                  f"build()" + (" (over 1%)" if limit else ""))
+            bad += 1
+    print(f"    inputs compared: {', '.join(GATE_INPUTS)}; covers "
+          + ", ".join(f"{v:,} {k} rows" for k, v in sorted(cover.items()))
+          + f", {deb:,} debutants")
+    if guard_bad:
+        print(f"  FAIL {guard_bad}/{guard} rows price differently from the "
+              f"whole log than from the player's and the event's rows")
+        bad += 1
+    if twocodes:
+        print(f"    data: {len(twocodes)} players carry two entry codes at "
+              f"one event (e.g. {sorted(twocodes)[0][0]} "
+              f"{sorted(twocodes)[0][1]}); their entry is not compared")
+    if split:
+        # data, not drift, and load.py's to fix: a manual row that replaces
+        # an archive row keeps its own id (review 2026-12-11 #16)
+        print(f"    data: {nsplit} rows of players whose matches at one event "
+              f"carry two ids ({'; '.join(' '.join(e) for e in sorted(split))}"
+              f"); build() keys an event by id and live pricing by name, so "
+              f"they are not compared (load.py, review #16)")
     return bad
 
 

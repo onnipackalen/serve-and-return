@@ -200,7 +200,7 @@ def main():
         print(f"error: both names resolved to {pa['name']}", file=sys.stderr)
         return 2
 
-    dens, why = P.resolve_conditions(a.at, book.asof)
+    dens, why = P.resolve_conditions(a.at, book.asof, live=book.live)
     report(book, pa, pb, surface, best_of, a.n, dens=dens, dens_why=why,
            seed=a.seed)
     return 0

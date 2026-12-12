@@ -29,6 +29,7 @@ import json
 import math
 import os
 import sys
+import threading
 from collections import defaultdict
 
 from load import load, tour_avg
@@ -518,11 +519,17 @@ def derive(recs, asof_day, supp=(), half_life=None, prior_weight=None,
 
 
 def build(asof_day, years=None, half_life=None, prior_weight=None,
-          verbose=True, path=None):
+          verbose=True, path=None, sig=None):
     """Load the archive, derive every weight as of one day, write the file.
 
     Loads enough history for the long window and hands derive() everything;
-    the windows are cut there, exactly as the backtest cuts them.
+    the windows are cut there, exactly as the backtest cuts them.  `sig`,
+    when given, is stored in the file as "sig": what the derivation was made
+    from (price.cache_signature), so a cached dated file can be checked
+    before it is reused.  The write is atomic (a temp file in the same
+    directory, then os.replace): a reader sees the old file or the new one,
+    never half of one, and a write killed half-way leaves no truncated JSON
+    behind for every later load to trip on.
     """
     import datetime as dt
     years = YEARS if years is None else years
@@ -555,8 +562,18 @@ def build(asof_day, years=None, half_life=None, prior_weight=None,
             f"  looked in : {DATA_DIR}\n"
             "  This usually means the match archive is missing -- see NOTICE\n"
             "  and the Setup section of README.md.")
-    with open(path or CACHE, "w") as fh:
-        json.dump(data, fh)
+    if sig is not None:
+        data["sig"] = sig
+    target = path or CACHE
+    tmp = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "w") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
     if verbose:
         print("\npopulation spread of REAL surface effects (tau)")
         for k, e in sorted(data["tau"].items()):

@@ -192,12 +192,10 @@ def fetch_all(limit=None, pause=2.0, verbose=True, retries=12, end=None):
 _C = None
 
 
-def conditions(tourney_name, yyyymmdd):
-    """(temp_c, humidity, wind_kph, elevation_m, indoor, density_index).
-
-    Returns None if the venue or the date is unknown.  density_index is the
-    single feature the model should use; temp and elevation are reported
-    separately for inspection only.
+def venue_rows(tourney_name):
+    """The cached days for this tournament's venue, {YYYYMMDD: [temp_c,
+    temp_max, humidity %, wind_kph]}, or None.  The one lookup conditions()
+    and price.resolve_conditions (its fallbacks for a day not cached) share.
     """
     global _C
     if _C is None:
@@ -205,13 +203,27 @@ def conditions(tourney_name, yyyymmdd):
     v = lookup(tourney_name)
     if not v:
         return None
-    lat, lon, el, indoor = v
     rows = _C.get(norm(tourney_name))
     if rows is None:
         for k in VENUES:
             if VENUES[k] == v and k in _C:
                 rows = _C[k]
                 break
+    return rows or None
+
+
+def conditions(tourney_name, yyyymmdd):
+    """(temp_c, humidity, wind_kph, elevation_m, indoor, density_index).
+
+    Returns None if the venue or the date is unknown.  density_index is the
+    single feature the model should use; temp and elevation are reported
+    separately for inspection only.
+    """
+    v = lookup(tourney_name)
+    if not v:
+        return None
+    lat, lon, el, indoor = v
+    rows = venue_rows(tourney_name)
     if not rows:
         return None
     r = rows.get(str(yyyymmdd))

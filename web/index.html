@@ -80,16 +80,26 @@
           <select id="best-of"><option value="3">best of 3</option><option value="5">best of 5</option></select>
         </label>
         <label>round
-          <select id="round" title="a round-robin group match is priced without its group's other results, as the walk-forward prices it; auto reads the stage off the matches already played there">
+          <select id="round" title="the round being priced. A round-robin group match is priced without its group's other results, as the walk-forward prices it; a knockout match banks the rounds played there before it. The exact round also tells a player's first match there from a later one while the week's results are not in yet; auto reads the stage off the matches already played there">
             <option value="">auto</option>
             <option value="RR">group (round robin)</option>
-            <option value="KO">knockout</option>
+            <option value="KO">knockout, round unknown</option>
+            <optgroup label="the exact round">
+              <option value="R128">R128</option>
+              <option value="R64">R64</option>
+              <option value="R32">R32</option>
+              <option value="R16">R16</option>
+              <option value="QF">quarter-final</option>
+              <option value="SF">semi-final</option>
+              <option value="F">final</option>
+              <option value="BR">bronze match</option>
+            </optgroup>
           </select>
         </label>
       </div>
       <div class="grp">
         <label>A entered as
-          <select id="entry-a" title="how A got into the draw — the results feed cannot say">
+          <select id="entry-a" title="how A got into the draw — the results feed has it from a player's second match at an event; for the first, set it here">
             <option value="">unknown</option>
             <option value="main">main draw</option>
             <option value="Q">qualifier</option>
@@ -100,7 +110,7 @@
           </select>
         </label>
         <label>B entered as
-          <select id="entry-b" title="how B got into the draw — the results feed cannot say">
+          <select id="entry-b" title="how B got into the draw — the results feed has it from a player's second match at an event; for the first, set it here">
             <option value="">unknown</option>
             <option value="main">main draw</option>
             <option value="Q">qualifier</option>
