@@ -689,5 +689,13 @@ if __name__ == "__main__":
                         "tools/curves.py). `python3 backtest.py --gate` "
                         "asserts the harness derivation equals weights.json.",
     })
-    json.dump(out, open("fitted_params.json", "w"), indent=2)
-    print(f"\nwrote fitted_params.json  (test log loss {ll_final:.5f})")
+    # next to this file, the one price.py and weights.py read -- relative to
+    # the working directory, a run started elsewhere wrote a stray copy there
+    # and left the shipped file stale; and through a temp file, so a reader
+    # never sees half of it
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "fitted_params.json")
+    with open(path + ".tmp", "w") as fh:
+        json.dump(out, fh, indent=2)
+    os.replace(path + ".tmp", path)
+    print(f"\nwrote {path}  (test log loss {ll_final:.5f})")

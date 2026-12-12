@@ -3,6 +3,9 @@ Tier 1 -- venue geography, and the air density it implies.
 
     python3 venues.py            coverage report
     python3 venues.py Madrid     one venue
+    python3 venues.py --gate     the table is consistent (fails if not), and
+                                 the newest season's events with no venue
+                                 (listed as a warning)
 
 Elevation is the cheapest real edge in docs/notebook.md and needs nothing but a
 lookup table.  Temperature and humidity come from Open-Meteo (free, no key)
@@ -75,28 +78,35 @@ VENUES = {
     "brisbane": (-27.4698, 153.0251, 27, False),
     "sydney": (-33.8688, 151.2093, 20, False),
     "marrakech": (31.6295, -7.9811, 470, False),
-    "belgrade": (44.7866, 20.4489, 117, False),
+    "belgrade": (44.7866, 20.4489, 117, False),       # but Nov 2024 indoor
     "geneva": (46.2044, 6.1432, 375, False),
     "rio de janeiro": (-22.9068, -43.1729, 10, False),
-    "sao paulo": (-23.5505, -46.6333, 760, False),        # altitude
-    "santiago": (-33.4489, -70.6693, 570, False),
+    "sao paulo": (-23.5505, -46.6333, 760, False),        # altitude; see almaty
+    "santiago": (-33.4489, -70.6693, 570, False),         # the odds sheets'
+    # Court column says Indoor for 2024-26; it is outdoor clay
     "cordoba": (-31.4201, -64.1888, 390, False),
     "quito": (-0.1807, -78.4678, 2850, False),            # extreme altitude
     "bogota": (4.7110, -74.0721, 2640, False),            # extreme altitude
-    "kuala lumpur": (3.1390, 101.6869, 22, False),
+    "kuala lumpur": (3.1390, 101.6869, 22, True),     # Putra Indoor Stadium
     "chengdu": (30.5728, 104.0668, 500, False),
     "zhuhai": (22.2707, 113.5767, 10, False),
     "hangzhou": (30.2741, 120.1551, 10, False),
     "seoul": (37.5665, 126.9780, 38, False),
-    "tel aviv": (32.0853, 34.7818, 30, False),
+    "tel aviv": (32.0853, 34.7818, 30, True),         # 2022, Expo Tel Aviv
     "naples": (40.8518, 14.2681, 17, False),
-    "gijon": (43.5322, -5.6611, 10, False),
+    "gijon": (43.5322, -5.6611, 10, True),            # 2022, indoor hard
     "bucharest": (44.4268, 26.1025, 85, False),
     "budapest": (47.4979, 19.0402, 105, False),
     "istanbul": (41.0082, 28.9784, 40, False),
     "nottingham": (52.9548, -1.1581, 60, False),
     "antalya": (36.8969, 30.7133, 30, False),
     "cagliari": (39.2238, 9.1217, 10, False),
+    # Almaty (October) is played indoors, and the Brasil Open at Sao Paulo
+    # was too, but both stay outdoor ON PURPOSE: indoor means density 0
+    # here (weather.conditions, backtest.records, price.resolve_conditions),
+    # which would throw away the elevation, and the air under a roof at
+    # 790 m is as thin as outside it (density_index(20, 790) = -0.094).
+    # Flag them when indoor is priced at its elevation (review #121).
     "almaty": (43.2220, 76.8512, 790, False),
     "banja luka": (44.7722, 17.1910, 163, False),
     "mahrain": (26.0667, 50.5577, 10, False),
@@ -126,7 +136,7 @@ VENUES = {
     "astana": (51.1694, 71.4491, 350, True),
     "nur-sultan": (51.1694, 71.4491, 350, True),
     "dallas": (32.7767, -96.7970, 130, True),
-    "lyon": (45.7640, 4.8357, 170, False),
+    "lyon": (45.7640, 4.8357, 170, False),            # May 2017-24; Oct indoor
     "antwerp": (51.2194, 4.4025, 7, True),
     "cologne": (50.9375, 6.9603, 53, True),
     "singapore": (1.3521, 103.8198, 15, True),
@@ -137,11 +147,42 @@ VENUES = {
     "masters cup": (45.0703, 7.6869, 239, True),
     "tour finals": (45.0703, 7.6869, 239, True),
     "memphis": (35.1495, -90.0490, 80, True),
-    "valencia": (39.4699, -0.3763, 15, True),
+    "valencia": (39.4699, -0.3763, 15, True),         # 2009-15; 2003-08 outdoor
     "san jose": (37.3382, -121.8863, 25, True),
     "bangkok": (13.7563, 100.5018, 5, True),
     "new york": (40.7128, -74.0060, 10, True),
     "nextgen finals": (21.4858, 39.1925, 12, True),
+    # --- events the log names that had no row until 2026-12-12 (review #56):
+    # no weather, no indoor flag, no host nation, and nothing said so
+    "brussels": (50.8503, 4.3517, 60, True),          # European Open, 2025-
+    "athens": (37.9838, 23.7275, 70, True),           # Nov 2025, indoor hard
+    "athens olympics": (38.0360, 23.7870, 120, False),    # 2004, not 'athens'
+    "florence": (43.7696, 11.2558, 50, True),         # 2022, indoor hard
+    # San Diego (2021-22), Marbella and Parma (2021) have no row YET: no
+    # weather is cached for them, so a row would move those fit rows'
+    # density at the next fetch with nothing measuring it.  Add them right
+    # after a fetch, with a paired density check on both halves.
+    #
+    # A row that repeats another venue's coordinates reads that venue's
+    # cached weather (weather.conditions), so these need no fetch of their
+    # own.  Keys, not ALIAS: an alias shares its target's event run, and the
+    # 2021 Melbourne events were a week before the Australian Open.  The
+    # January 2022 "Melbourne" (Summer Set, 27 matches) has no row at all:
+    # "Melbourne" is what people type for the Australian Open, and a row of
+    # its own took it -- another event's run, best of 3 in the app.
+    "great ocean road open": (-37.8214, 144.9784, 31, False),   # Feb 2021
+    "murray river open": (-37.8214, 144.9784, 31, False),       # Feb 2021
+    "london olympics": (51.4340, -0.2140, 45, False),     # 2012, Wimbledon's grass
+    "paris olympics": (48.8470, 2.2530, 35, False),       # 2024, Roland Garros
+    "rio olympics": (-22.9068, -43.1729, 10, False),      # 2016
+    "sardinia": (39.2238, 9.1217, 10, False),         # Oct 2020, near Cagliari
+    # the Davis Cup Final 8 as the log names it: Bologna 2025-26.  A year
+    # with no host on file is not placed (EDITIONS).  The ties of earlier
+    # Finals carry their own names ("Davis Cup Finals QF: ITA vs ARG") and
+    # stay unplaced, like every Davis Cup tie: each is an event of its own
+    # (features.event_key), and the September group stages were split over
+    # four cities.
+    "davis cup finals": (44.4949, 11.3426, 54, True),
 }
 
 # keys normalised the same way lookups are, or 'winston-salem' never matches
@@ -162,6 +203,8 @@ def norm(name):
     for suffix in (" open", " atp", " championships"):
         if n.endswith(suffix) and n[: -len(suffix)] in VENUES:
             return n[: -len(suffix)]
+    if n.startswith("atp ") and n[4:] in VENUES:     # 'ATP Rio de Janeiro'
+        return n[4:]
     return n
 
 
@@ -172,12 +215,17 @@ def lookup_key(name):
     now the host country -- resolves through ONE matcher.  Two matchers
     would eventually disagree, and a tournament whose weather came from
     Madrid while its country came from Munich is a bug nobody would spot.
+
+    A name that is not a key resolves by prefix ("Rome" -> "rome masters"),
+    but never to a key in EXACT_ONLY.
     """
     n = norm(name)
     n = ALIAS.get(n, n)
     if n in VENUES:
         return n
     for key in VENUES:                      # 'Rome Masters' -> 'rome'
+        if key in EXACT_ONLY:
+            continue
         if n.startswith(key) or key.startswith(n):
             if abs(len(n) - len(key)) <= 9:
                 return key
@@ -201,11 +249,62 @@ ALIAS = {"turin": "tour finals", "nitto atp finals": "tour finals",
          "'s hertogenbosch": "s hertogenbosch",
          "den bosch": "s hertogenbosch"}
 
+# Keys found by their exact name only, never by lookup_key's prefix rule:
+# one-off events whose names begin with what people type for a current one.
+# By prefix "Rio" took the 2016 Olympics and "Davis Cup" the Final 8 -- a
+# key whose event run is empty for today's match, with that venue's weather
+# and home flag (2026-12-12, the "Turin" bug again).  The log names each of
+# these exactly.
+EXACT_ONLY = {"rio olympics", "paris olympics", "london olympics",
+              "athens olympics", "great ocean road open", "murray river open",
+              "davis cup finals"}
 
-def lookup(name):
-    """(lat, lon, elevation_m, indoor) or None."""
+
+def lookup(name, yyyymmdd=None):
+    """(lat, lon, elevation_m, indoor) or None.
+
+    Given the event's date (YYYYMMDD), the edition's own row where
+    EDITIONS has one (None for an edition not placed); without a date, the
+    table's row.
+    """
     k = lookup_key(name)
-    return VENUES[k] if k else None
+    if not k:
+        return None
+    ed = _edition(k, yyyymmdd)
+    return ed[2] if ed else VENUES[k]
+
+
+# An event the log names alike in years it moved between cities: venue
+# key -> [(first, last, (lat, lon, elevation_m, indoor) or None, host IOC
+# or None)], by tourney date (YYYYMMDD, inclusive), first match wins.  A
+# None venue is "not placed for that edition", the same as a name the table
+# does not know, so the gate and update.py's VERIFY list a new edition until
+# its host is added.
+# The home term reads these (features passes the date, in the fit and live).
+#
+# The ROOF cannot change by edition here: the density path (weather.
+# conditions, price.resolve_conditions) looks venues up without a date, so
+# an edition's indoor flag must equal its row's (the gate checks).  Belgrade
+# (indoor for the November 2024 hard-court event, 27 matches), Lyon (indoor
+# for the October event from 2026, and 2000-09) and Valencia (outdoor for
+# the April clay event, 2003-08) keep their row's flag until those two pass
+# the date.
+EDITIONS = {
+    # host by year; add the next one when it is announced
+    "davis cup finals": [
+        ("20250101", "20261231", (44.4949, 11.3426, 54, True), "ITA"),
+        ("00000000", "99999999", None, None)],
+}
+
+
+def _edition(key, yyyymmdd):
+    if yyyymmdd is None or key not in EDITIONS:
+        return None
+    d = str(yyyymmdd)
+    for ed in EDITIONS[key]:
+        if ed[0] <= d <= ed[1]:
+            return ed
+    return None
 
 
 # venue key -> IOC code of the host nation, for the home-advantage term.
@@ -253,16 +352,28 @@ COUNTRY = {
     "umag": "CRO", "united cup": "AUS", "valencia": "ESP", "vienna": "AUT",
     "washington": "USA", "winston salem": "USA", "zagreb": "CRO",
     "zhuhai": "CHN",
+    "brussels": "BEL", "athens": "GRE", "athens olympics": "GRE",
+    "florence": "ITA", "great ocean road open": "AUS",
+    "murray river open": "AUS", "london olympics": "GBR",
+    "paris olympics": "FRA", "rio olympics": "BRA", "sardinia": "ITA",
     # rotating neutral sites -- no host nation that means anything
     "masters cup": None, "tour finals": None, "nitto atp finals": None,
     "nextgen finals": None,
+    # rotating too, but the host is on file by edition (EDITIONS)
+    "davis cup finals": None,
 }
 
 
-def country(name):
-    """IOC code of the tournament's host nation, or None if not established."""
+def country(name, yyyymmdd=None):
+    """IOC code of the tournament's host nation, or None if not established.
+
+    Given the event's date, the edition's host where EDITIONS has one.
+    """
     k = lookup_key(name)
-    return COUNTRY.get(k) if k else None
+    if not k:
+        return None
+    ed = _edition(k, yyyymmdd)
+    return ed[3] if ed else COUNTRY.get(k)
 
 
 # IOC code -> approximate country centroid, for "how far from home is this
@@ -311,8 +422,9 @@ HOME = {
 }
 
 
-def home_distance_km(ioc, tname):
+def home_distance_km(ioc, tname, yyyymmdd=None):
     """Great-circle km from the player's country to this venue, or None.
+    The date, when given, picks the edition (EDITIONS).
 
     A player in their OWN country is 0 km by definition, whatever the
     centroid says.  This is not a fudge, it is the whole reason the centroid
@@ -331,10 +443,10 @@ def home_distance_km(ioc, tname):
     """
     if not ioc or ioc not in HOME:
         return None
-    host = country(tname)
+    host = country(tname, yyyymmdd)
     if host and ioc == host:
         return 0.0
-    v = lookup(tname)
+    v = lookup(tname, yyyymmdd)
     if not v:
         return None
     return distance_km(HOME[ioc], (v[0], v[1]))
@@ -372,7 +484,113 @@ def density_index(temp_c, elev_m, rh=0.5):
     return air_density(temp_c, elev_m, rh) / 1.204 - 1.0
 
 
+# Names with no fixed venue by nature, which the gate excuses: a Davis Cup
+# tie is played at one team's home (or a Finals city, by group), and the
+# Laver Cup moves every year with no host nation.  A name the table does
+# place -- the Final 8's own "Davis Cup Finals" -- is never excused.
+UNPLACED_OK = ("davis cup ", "laver cup")
+
+
+def unplaced(matches):
+    """{tourney name: [first date, last date, matches]} for logged events
+    with no venue on their date, less the UNPLACED_OK names.  Such an event
+    gets no weather, no indoor flag and no home term, silently."""
+    out = {}
+    for m in matches:
+        if lookup(m.tname, m.tourney_date):
+            continue
+        if not lookup_key(m.tname) and norm(m.tname).startswith(UNPLACED_OK):
+            continue
+        r = out.setdefault(m.tname, [m.tourney_date, m.tourney_date, 0])
+        r[0], r[1], r[2] = min(r[0], m.tourney_date), max(r[1], m.tourney_date), r[2] + 1
+    return out
+
+
+def newest_unplaced(matches):
+    """Lines listing the events of the newest season among `matches` that
+    have no venue -- for this gate and update.py's VERIFY (review #56:
+    Brussels, Athens and the Davis Cup Finals went a season unplaced and
+    nothing said so).
+
+    A warning, never a failure: a name never seen before arrives most
+    seasons (2 to 8 a year since 2015), and a failed gate would report a
+    good weekly refit as FAILED and point at last week's files.
+    """
+    if not matches:
+        return []
+    y = max(m.tourney_date[:4] for m in matches)
+    season = [m for m in matches if m.tourney_date[:4] == y]
+    names = {m.tname for m in season}
+    # counted apart: 68 of 2026's 129 names are Davis Cup ties, which need
+    # no venue, so "all 129 placed" claimed twice what was
+    excused = {n for n in names
+               if not lookup_key(n) and norm(n).startswith(UNPLACED_OK)}
+    n_ev = len(names) - len(excused)
+    new = unplaced(season)
+    if not new:
+        return [f"newest season ({y}): all {n_ev} events placed "
+                f"({len(excused)} more excused: Davis Cup ties, the Laver Cup)"]
+    out = [f"newest season ({y}): WARNING, {len(new)} of {n_ev} events "
+           f"{'has' if len(new) == 1 else 'have'} no venue, so no weather, "
+           f"indoor flag or home term:"]
+    for n, (a, b, k) in sorted(new.items(), key=lambda x: x[1][0]):
+        out.append(f"  {n!r:32} {a}..{b}  {k} match{'' if k == 1 else 'es'}")
+    out.append("  give each a row in venues.py VENUES and COUNTRY (or an "
+               "EDITIONS entry for a new host)")
+    return out
+
+
+def _gate():
+    """Exit status 1 if the table contradicts itself.  The newest season's
+    events with no venue are listed as a warning (newest_unplaced)."""
+    bad = []
+    for a, k in ALIAS.items():
+        if k not in VENUES:
+            bad.append(f"ALIAS {a!r} -> {k!r}, which is not a venue")
+    for k in EXACT_ONLY:
+        if k not in VENUES:
+            bad.append(f"EXACT_ONLY {k!r} is not a venue")
+    for k in VENUES:
+        if k not in COUNTRY:
+            bad.append(f"{k!r} has no COUNTRY entry (None if it has no host)")
+    for k, c in COUNTRY.items():
+        if c is not None and c not in HOME:
+            bad.append(f"COUNTRY {k!r} -> {c!r}, which HOME has no centroid for")
+    for k, eds in EDITIONS.items():
+        if k not in VENUES:
+            bad.append(f"EDITIONS {k!r} is not a venue")
+        for first, last, v, host in eds:
+            if not (len(first) == len(last) == 8 and first <= last):
+                bad.append(f"EDITIONS {k!r}: bad range {first}..{last}")
+            if v is not None and len(v) != 4:
+                bad.append(f"EDITIONS {k!r} {first}: venue is not a 4-tuple")
+            if host is not None and host not in HOME:
+                bad.append(f"EDITIONS {k!r} {first}: host {host!r} not in HOME")
+            if v is not None and k in VENUES and v[3] != VENUES[k][3]:
+                bad.append(f"EDITIONS {k!r} {first}: the indoor flag differs "
+                           f"from the row's, which the density path reads")
+    print(f"venue table: {len(VENUES)} venues, {len(ALIAS)} aliases, "
+          f"{len(EDITIONS)} with editions -- "
+          + ("consistent" if not bad else f"{len(bad)} problem(s)"))
+    for b in bad:
+        print(f"  {b}")
+
+    from load import load
+    matches = load(2010)[0]
+    for line in newest_unplaced(matches):
+        print(line)
+    y = max((m.tourney_date[:4] for m in matches), default="")
+    old = unplaced([m for m in matches if m.tourney_date[:4] != y])
+    print(f"earlier seasons since 2010: {len(old)} names unplaced, "
+          f"{sum(v[2] for v in old.values()):,} matches "
+          f"(python3 venues.py lists the biggest)")
+    print("PASS" if not bad else "FAIL")
+    return 0 if not bad else 1
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--gate"]:
+        raise SystemExit(_gate())
     if len(sys.argv) > 1:
         q = " ".join(sys.argv[1:])
         v = lookup(q)
@@ -394,7 +612,7 @@ if __name__ == "__main__":
         if not m.has_stats:
             continue
         c[m.tname] += 1
-        if lookup(m.tname):
+        if lookup(m.tname, m.tourney_date):
             hit[m.tname] += 1
     tot = sum(c.values()); got = sum(hit.values())
     print(f"venue coverage: {got:,}/{tot:,} matches ({100*got/tot:.1f}%)")

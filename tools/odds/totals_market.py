@@ -116,8 +116,11 @@ def main():
         day = (d - dt.date(2000, 1, 1)).days
         cand = (by_pair.get((pa["id"], pb["id"]), [])
                 + by_pair.get((pb["id"], pa["id"]), []))
+        # play date minus the archive's tournament START, one-sided as in
+        # join.WINDOW: +/-20 days let a late round join the same pair's
+        # match at the next event (the 2025 Rome final to Roland Garros')
         near = [(m, g) for m, g in cand
-                if abs(to_day(m.tourney_date) - day) <= 20]
+                if -1 <= day - to_day(m.tourney_date) <= 16]
         if not near:
             skipped += 1
             continue

@@ -1,5 +1,12 @@
 """
-Hyperparameter sweep.   python3 tune.py [start_year]
+Hyperparameter sweep.   PYTHONPATH=. python3 tools/tune.py [start_year] [--write]
+
+SUPERSEDED, kept as the record of the 2026-09-08 sweep.  The constants are
+now swept one at a time, paired, and read on BOTH halves by
+tools/knobsweep.py (rules 1 and 32), and fitted_params.json is written by
+backtest.py with every switch it ran with (rule 7).  So this prints its
+winner and writes the shipped fitted_params.json -- the one next to the code,
+wherever it is run from -- only when given --write.
 
 half_life, prior_weight and the training window have been chosen rather than
 fitted since M2.  This fits them.
@@ -23,6 +30,7 @@ half_life 270 "beat" 1460 by 0.008 while scoring 29,037 matches against
 """
 
 import json
+import os
 import sys
 import time
 
@@ -33,6 +41,8 @@ from backtest import (records, walk_forward, price_tour, price_player,
 HALF_LIVES = (270, 365, 548, 730, 1095, 1460)
 PRIOR_WEIGHTS = (75, 150, 300, 600)
 TRAIN_YEARS = (5, 8, 12)
+FP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                  "fitted_params.json")
 
 
 def split(recs, idxs):
@@ -53,7 +63,8 @@ def best_form(preds, tr, player, grid):
 
 
 if __name__ == "__main__":
-    y0 = int(sys.argv[1]) if len(sys.argv) > 1 else 2005
+    args = [a for a in sys.argv[1:] if a != "--write"]
+    y0 = int(args[0]) if args else 2005
     recs = records(y0, None)
     print(f"{len(recs):,} matches {y0}-{latest_year()}\n")
 
@@ -135,12 +146,19 @@ if __name__ == "__main__":
     print(f"TEST ({n:,} matches)  log loss {tll:.5f}   brier {tbr:.5f}"
           f"   acc {tac:.4f}")
 
+    new = {"half_life_days": hl, "prior_weight": pw, "train_years": yrs,
+           "form_scale": sc, "calibration_b": b, "test_log_loss": tll,
+           "tuned_on": f"{y0}-{latest_year()} walk-forward, train half only"}
+    if "--write" not in sys.argv:
+        print(f"\nnot written -- a superseded method; --write puts these into "
+              f"{FP}:\n{json.dumps(new, indent=2)}")
+        sys.exit(0)
     try:
-        fp = json.load(open("fitted_params.json"))
+        fp = json.load(open(FP))
     except OSError:
         fp = {}
-    fp.update({"half_life_days": hl, "prior_weight": pw, "train_years": yrs,
-               "form_scale": sc, "calibration_b": b, "test_log_loss": tll,
-               "tuned_on": f"{y0}-{latest_year()} walk-forward, train half only"})
-    json.dump(fp, open("fitted_params.json", "w"), indent=2)
-    print("\nwrote fitted_params.json")
+    fp.update(new)
+    with open(FP + ".tmp", "w") as fh:
+        json.dump(fp, fh, indent=2)
+    os.replace(FP + ".tmp", FP)
+    print(f"\nwrote {FP}")

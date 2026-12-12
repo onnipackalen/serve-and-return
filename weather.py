@@ -1,7 +1,7 @@
 """
 Tier 1 -- historical weather from Open-Meteo (free, no key, ERA5 reanalysis).
 
-    python3 weather.py fetch          pull and cache every venue in the table
+    python3 weather.py fetch          pull and cache every outdoor venue
     python3 weather.py Madrid 2024    show a venue-year
 
 One request per venue covering the whole date range, cached to
@@ -21,9 +21,10 @@ it acts through a different mechanism: it disrupts ball toss and precision
 rather than changing drag, so it raises double faults and lowers first-serve
 percentage instead of speeding the ball up.
 
-Indoor venues are fetched but must be IGNORED at model time: a closed roof
-means no weather effect at all, and feeding outdoor weather to an indoor
-match is pure noise injection.
+Indoor venues are IGNORED at model time: a closed roof means no weather
+effect at all, and feeding outdoor weather to an indoor match is pure noise
+injection.  So they are not fetched either (since 2026-12-12; what is cached
+for them stays), which keeps the hourly quota for the venues that use it.
 """
 
 import datetime as dt
@@ -131,7 +132,7 @@ def fetch_venue(lat, lon, start=START, end=None, timeout=90):
 
 
 def fetch_all(limit=None, pause=2.0, verbose=True, retries=12, end=None):
-    """Bring every venue up to `end` (default today).
+    """Bring every outdoor venue up to `end` (default today).
 
     Does double duty: a venue with no history gets the full range, a venue
     that already has history gets only the days since its newest one.  That
@@ -141,8 +142,20 @@ def fetch_all(limit=None, pause=2.0, verbose=True, retries=12, end=None):
     cache = _load()
     # empty entries count as not fetched -- see the rate-limit note above
     cache = {k: v for k, v in cache.items() if v}
-    todo = []
+    todo, idle = [], 0
     for k, v in VENUES.items():
+        # indoor: the model never reads the weather under a roof
+        # (price.resolve_conditions, backtest.records)
+        if v[3]:
+            idle += 1
+            continue
+        # a key with no history of its own that repeats a cached venue's
+        # coordinates (the 2021 Melbourne events, the Olympics at Roland
+        # Garros) reads that venue's days in conditions(): no second copy
+        if k not in cache and any(VENUES[o] == v and o in cache
+                                  for o in VENUES if o != k):
+            idle += 1
+            continue
         g = gap(cache.get(k), end)
         if g:
             todo.append((k, v, g))
@@ -150,7 +163,8 @@ def fetch_all(limit=None, pause=2.0, verbose=True, retries=12, end=None):
         todo = todo[:limit]
     if verbose:
         fresh = sum(1 for k in VENUES if k in cache)
-        print(f"{fresh}/{len(VENUES)} venues cached, {len(todo)} need data "
+        print(f"{fresh}/{len(VENUES)} venues cached, {idle} need none "
+              f"(indoor, or another venue's days), {len(todo)} need data "
               f"up to {end}")
     for i, (name, (lat, lon, el, ind), (g0, g1)) in enumerate(todo, 1):
         for attempt in range(retries):
@@ -192,24 +206,37 @@ def fetch_all(limit=None, pause=2.0, verbose=True, retries=12, end=None):
 _C = None
 
 
-def venue_rows(tourney_name):
-    """The cached days for this tournament's venue, {YYYYMMDD: [temp_c,
-    temp_max, humidity %, wind_kph]}, or None.  The one lookup conditions()
-    and price.resolve_conditions (its fallbacks for a day not cached) share.
+def rows_for(tourney_name):
+    """(venue row, {YYYYMMDD: cached day}) for a tournament name, or
+    (None, None) / (row, None) when the venue / its weather is unknown.
+
+    The days are cached under the venue's key; a key with none of its own
+    that repeats another venue's coordinates (the Olympics at Roland Garros,
+    the 2021 Melbourne events) reads that venue's.  One lookup for
+    conditions(), the inspection command and price.resolve_conditions (its
+    fallbacks for a day not cached, through venue_rows), so they cannot
+    disagree.
     """
     global _C
     if _C is None:
         _C = _load()
     v = lookup(tourney_name)
     if not v:
-        return None
+        return None, None
     rows = _C.get(norm(tourney_name))
     if rows is None:
         for k in VENUES:
             if VENUES[k] == v and k in _C:
                 rows = _C[k]
                 break
-    return rows or None
+    return v, (rows or None)
+
+
+def venue_rows(tourney_name):
+    """The cached days for this tournament's venue, {YYYYMMDD: [temp_c,
+    temp_max, humidity %, wind_kph]}, or None: rows_for's days, which
+    price.resolve_conditions and price._venue_seasons read."""
+    return rows_for(tourney_name)[1]
 
 
 def conditions(tourney_name, yyyymmdd):
@@ -219,13 +246,10 @@ def conditions(tourney_name, yyyymmdd):
     single feature the model should use; temp and elevation are reported
     separately for inspection only.
     """
-    v = lookup(tourney_name)
-    if not v:
-        return None
-    lat, lon, el, indoor = v
-    rows = venue_rows(tourney_name)
+    v, rows = rows_for(tourney_name)
     if not rows:
         return None
+    lat, lon, el, indoor = v
     r = rows.get(str(yyyymmdd))
     if not r or r[0] is None:
         return None
@@ -242,19 +266,28 @@ if __name__ == "__main__":
         fetch_all(limit=n)
         raise SystemExit(0)
     if len(sys.argv) > 2:
-        name, year = sys.argv[1], sys.argv[2]
-        c = _load().get(norm(name))
+        name, year = " ".join(sys.argv[1:-1]), sys.argv[-1]
+        v, c = rows_for(name)
+        if not v:
+            sys.exit(f"no venue on file for {name!r}")
         if not c:
-            sys.exit(f"{name!r} not cached -- run: python3 weather.py fetch")
-        v = lookup(name)
+            sys.exit(f"{name!r}: no weather cached"
+                     + (" -- indoor, so none is fetched or used" if v[3] else
+                        " -- run: python3 weather.py fetch"))
         days = sorted(d for d in c if d.startswith(year))
         print(f"{name}  ({v[2]} m, {'indoor' if v[3] else 'outdoor'})  {year}")
         print(f"  {len(days)} days cached")
+
+        def f(x, spec):
+            return "-" if x is None else format(x, spec)
         for d in days[::60]:
             t, tx, rh, w = c[d]
-            if t is None: continue
-            print(f"  {d}   {t:5.1f}C  max {tx:5.1f}  rh {rh:3.0f}%  "
-                  f"wind {w:4.1f} km/h   density {density_index(t, v[2], rh/100):+.4f}")
+            if t is None:
+                continue
+            dens = density_index(t, v[2], 0.5 if rh is None else rh / 100)
+            print(f"  {d}   {t:5.1f}C  max {f(tx, '5.1f'):>5}  "
+                  f"rh {f(rh, '3.0f'):>3}%  wind {f(w, '4.1f'):>4} km/h   "
+                  f"density {dens:+.4f}")
         raise SystemExit(0)
     c = _load()
     print(f"{len(c)} venues cached in weather_cache.json")

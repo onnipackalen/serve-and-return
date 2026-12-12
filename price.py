@@ -1461,6 +1461,9 @@ def resolve_conditions(tournament, day, temp_c=None, elevation_m=None,
     v = venues.lookup(tournament)
     if not v:
         return 0.0, f"no venue on file for {tournament!r}"
+    # the roof first: an indoor venue's weather is never read, so a day with
+    # none cached is no reason to refuse it (the prompt refused Brussels and
+    # the Davis Cup Finals until a fetch, 2026-12-12)
     if v[3]:
         return 0.0, f"{tournament}: indoor -- weather ignored"
     import features as F

@@ -238,7 +238,11 @@ class State:
         seasons, each under the name the log gives it, and only names that
         resolve back to their own event -- "Nextgen Finals" was offered and
         found none of the logged "Next Gen Finals" matches (#17).  A team tie
-        ("... ARG vs GER") is a match, not a tournament anyone names.
+        ("... ARG vs GER") is a match, not a tournament anyone names.  A
+        one-off from years ago is not offered either: "Melbourne" set best
+        of 3 for an Australian Open match, and "Rio Olympics" sat beside
+        "Rio De Janeiro" (2026-12-12).  A name not listed still prices when
+        typed.
 
         What a typed name sets is /api/venue's answer (State.venue), the
         price path's own matcher; the page has no table of its own.  (Until

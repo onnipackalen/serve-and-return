@@ -2,13 +2,21 @@
 
     python3 tools/odds/join.py 2025
 
-Matching is on PLAYERS plus DATE PROXIMITY, never on the result:
+Matching is on PLAYERS, DATE and ROUND, never on the result:
 
   * the archive dates a match by when its TOURNAMENT started, the odds sheet
-    by the day it was played, so the two differ by up to a fortnight.  A
-    window, not an equality.
-  * the same pair can meet twice in a season, so ties inside the window go
-    to the nearest date.
+    by the day it was played, so the two differ by up to a fortnight: a
+    window, not an equality.  It is one-sided, from the day before the start
+    to 16 days after it, because a match is never played before its event
+    begins.  Until 2026-12-12 it was +/-20 days, and a late round joined the
+    same pair's match at the NEXT event: the 2025 Rome final went to the
+    Roland Garros final and Cincinnati's to the US Open's (3 rows in 2024,
+    7 in 2025).
+  * the same pair can meet twice in a few weeks, so the round has to agree
+    before the date decides: QF/SF/F/RR exactly, and the sheet's numbered
+    early rounds (R1-R4, counted from the first round played, whatever the
+    draw size) never to a QF/SF/F/RR row.  Then the nearest date.
+  * each archive match joins at most one odds row, taken in play-date order.
 
 A join is only trustworthy if you know what it dropped, so the report breaks
 the failures down by cause instead of printing one percentage.
@@ -29,7 +37,22 @@ import glob
 import players
 from load_odds import load_season, devig, resolve, odds_name_key
 
-WINDOW = 20         # days between tournament start and a late-round match
+# play date minus the archive's tournament start, in days: the day before
+# the listed start (Sunday first rounds) to a two-week event's final plus a
+# rain day.  2024-2025 joins use -1..13.
+WINDOW = (-1, 16)
+POOL_DAYS = 20      # name disambiguation: players seen within this many days
+EXACT = {"QF", "SF", "F", "RR"}     # the sheet and the archive name these alike
+EARLY = {"R1", "R2", "R3", "R4"}    # the sheet's numbering, not the draw size's
+
+
+def round_fits(odds_round, arch_round):
+    """Could the sheet's round be this archive row's round?"""
+    if odds_round in EXACT:
+        return arch_round == odds_round
+    if odds_round in EARLY:
+        return arch_round not in EXACT
+    return True
 
 
 def archive_matches(y0, y1):
@@ -76,7 +99,12 @@ def build_prominence(matches):
 
 
 def join(odds_rows, matches, window=WINDOW):
-    """[(odds_row, archive_match)] plus a breakdown of what failed."""
+    """[(odds_row, archive_match)] plus a breakdown of what failed.
+
+    `window` is (lo, hi): play date minus tournament start, in days.  Pairs
+    come back in the order of `odds_rows`.
+    """
+    lo, hi = window
     names = name_table(matches)
     prom = build_prominence(matches)
     by_pair = collections.defaultdict(list)
@@ -91,13 +119,20 @@ def join(odds_rows, matches, window=WINDOW):
 
     def pool_for(d):
         pool = set()
-        for k in range(-window, window + 1):
+        for k in range(-POOL_DAYS, POOL_DAYS + 1):
             pool |= by_date.get(d + dt.timedelta(days=k), set())
         return pool
 
-    pairs, fails = [], collections.Counter()
+    def in_window(o, m):
+        return lo <= (o["date"] - m["date"]).days <= hi
+
+    chosen, taken, fails = {}, set(), collections.Counter()
     unresolved = collections.Counter()
-    for o in odds_rows:
+    # play-date order, so a row the same pair played earlier claims its
+    # archive match first
+    order = sorted(range(len(odds_rows)), key=lambda i: odds_rows[i]["date"])
+    for i in order:
+        o = odds_rows[i]
         pool = pool_for(o["date"])
         w = resolve(o["winner"], names, prom, pool)
         l = resolve(o["loser"], names, prom, pool)
@@ -111,19 +146,29 @@ def join(odds_rows, matches, window=WINDOW):
         if w["id"] == l["id"]:
             fails["both names resolved to one player"] += 1
             continue
-        cands = by_pair.get((w["id"], l["id"]), [])
-        near = [m for m in cands if abs((m["date"] - o["date"]).days) <= window]
+        near = [m for m in by_pair.get((w["id"], l["id"]), [])
+                if in_window(o, m)]
         if not near:
             # the pair may exist but with the archive recording the other
             # winner, which would be a genuine data disagreement worth seeing
             rev = by_pair.get((l["id"], w["id"]), [])
-            if any(abs((m["date"] - o["date"]).days) <= window for m in rev):
+            if any(in_window(o, m) for m in rev):
                 fails["winner disagrees with archive"] += 1
             else:
                 fails["no archive match for this pair+date"] += 1
             continue
-        m = min(near, key=lambda m: abs((m["date"] - o["date"]).days))
-        pairs.append((o, m))
+        fit = [m for m in near if round_fits(o["round"], m["round"])]
+        if not fit:
+            fails["round disagrees with archive"] += 1
+            continue
+        free = [m for m in fit if id(m) not in taken]
+        if not free:
+            fails["archive match already joined"] += 1
+            continue
+        m = min(free, key=lambda m: abs((o["date"] - m["date"]).days))
+        taken.add(id(m))
+        chosen[i] = m
+    pairs = [(odds_rows[i], chosen[i]) for i in sorted(chosen)]
     return pairs, fails, unresolved
 
 

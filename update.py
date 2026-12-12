@@ -5,11 +5,16 @@ Refresh the dataset and re-verify it.   python3 update.py [options]
   --no-results  skip the Tennis Abstract results refresh
   --no-weather  skip extending the weather cache
 
+Runs from any directory: every path is taken from this file's location.
+
 Five jobs, in the order they have to happen:
-  1. pull the archive mirror forward (refuses if you have local edits).
+  1. pull the archive mirror forward (never over local edits).
      NOTE: the mirror has been dead since 2026-06-25 and Sackmann's own
      repos are deleted, so this step is now expected to be a no-op.  It is
      kept because the day it starts moving again it should be preferred.
+     Anything wrong with it -- no git clone, local edits, a failed fetch --
+     is reported and skipped, never a reason to stop: step 2 is where new
+     results actually come from.
   2. refresh results past the mirror's cutoff from tennisabstract.com into
      data/manual_matches.csv (tools/ta/refresh.py; see that file for what
      the reconstruction costs in fidelity and how it is checked)
@@ -17,7 +22,9 @@ Five jobs, in the order they have to happen:
      the conditions the density feature needs
   4. RE-VERIFY provenance -- both sources are third party, so the arithmetic
      and sanity checks from M1 run again on every update.  A shift in these
-     numbers is a provenance failure, not a rounding difference.
+     numbers is a provenance failure, not a rounding difference.  It also
+     lists the newest season's events the venue table cannot place (no
+     weather, indoor flag or home term for them): a warning, not a FAIL.
   5. invalidate the ratings cache, which is now stale by construction
 
 After this, re-derive:  python3 tennis.py fit
@@ -29,13 +36,50 @@ import subprocess
 import sys
 from collections import defaultdict
 
-REPO = "data/sackmann"
-CACHE = "cache"
+# Anchored to this file, not the working directory: run from anywhere else,
+# relative paths made the mirror check say "not a git clone" about a clone
+# that exists, and --check silently dropped the manual-row count.
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.join(HERE, "data", "sackmann")
+CACHE = os.path.join(HERE, "cache")
+MANUAL = os.path.join(HERE, "data", "manual_matches.csv")
 
 
-def sh(*args, cwd=None):
+def sh(*args, cwd=HERE):
     r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
     return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def pull_mirror():
+    """Step 1.  Returns a one-line reason when it was skipped, else None.
+
+    Nothing here stops the refresh.  The mirror has been frozen since June,
+    and until 2026-12-12 a missing clone or a failed fetch exited before the
+    tennisabstract step -- the only source that still moves -- ever ran.
+    """
+    if not os.path.isdir(os.path.join(REPO, ".git")):
+        return (f"{REPO} is not a git clone (a plain copy of the archive); "
+                f"nothing to pull")
+    code, dirty = sh("git", "status", "--porcelain", cwd=REPO)
+    if code:
+        return f"git status failed in {REPO}: {dirty[:200]}"
+    if dirty:
+        print("local edits inside the data mirror -- not overwriting them:")
+        print(dirty[:600])
+        return "local edits in the mirror (move them out to let it update)"
+    code, before = sh("git", "rev-parse", "HEAD", cwd=REPO)
+    print(f"current snapshot {before[:10]}")
+    print("fetching ...")
+    code, out = sh("git", "fetch", "--depth", "1", "origin", "main", cwd=REPO)
+    if code:
+        return f"fetch failed: {out[:300]}"
+    code, after = sh("git", "rev-parse", "origin/main", cwd=REPO)
+    if before == after:
+        print("already up to date -- nothing new upstream\n")
+    else:
+        sh("git", "reset", "--hard", "origin/main", cwd=REPO)
+        print(f"updated {before[:10]} -> {after[:10]}\n")
+    return None
 
 
 def verify():
@@ -70,6 +114,11 @@ def verify():
     for k in sorted(sv, key=lambda k: -sv[k]):
         print(f"    {k:<8} {sv[k]:.4f}")
     print(f"  surface ordering       {'Grass>Hard>Clay ok' if ordered else 'WRONG'}")
+    # a new event name gets no venue silently; say so at the refresh that
+    # brings it in.  Not part of `ok`: two to eight new names arrive a season
+    from venues import newest_unplaced
+    for line in newest_unplaced(modern):
+        print(f"  {line}")
     return ok, {"avg": avg, "n": len(modern)}
 
 
@@ -77,46 +126,29 @@ if __name__ == "__main__":
     check_only = "--check" in sys.argv
 
     if not check_only:
-        if not os.path.isdir(os.path.join(REPO, ".git")):
-            sys.exit(f"{REPO} is not a git clone -- re-clone the mirror first")
-
-        code, dirty = sh("git", "status", "--porcelain", cwd=REPO)
-        if dirty:
-            print("local edits inside the data mirror -- refusing to overwrite:")
-            print(dirty[:600])
-            sys.exit("move your changes out, or use --check")
-
-        code, before = sh("git", "rev-parse", "HEAD", cwd=REPO)
-        print(f"current snapshot {before[:10]}")
-        print("fetching ...")
-        code, out = sh("git", "fetch", "--depth", "1", "origin", "main", cwd=REPO)
-        if code:
-            sys.exit(f"fetch failed:\n{out}")
-        code, after = sh("git", "rev-parse", "origin/main", cwd=REPO)
-        if before == after:
-            print("already up to date -- nothing new upstream\n")
-        else:
-            sh("git", "reset", "--hard", "origin/main", cwd=REPO)
-            print(f"updated {before[:10]} -> {after[:10]}\n")
+        why = pull_mirror()
+        if why:
+            print(f"mirror step skipped: {why}\n")
 
     if not check_only and "--no-results" not in sys.argv:
         print("\nrefreshing results from tennisabstract.com "
               "(the mirror is dead; this is where new matches come from):")
-        code, out = sh(sys.executable, "tools/ta/refresh.py")
+        code, out = sh(sys.executable,
+                       os.path.join(HERE, "tools", "ta", "refresh.py"))
         print("\n".join(out.splitlines()[-24:]) if out else "(no output)")
         if code:
             print("  results refresh FAILED -- continuing with what is on disk")
 
     if not check_only and "--no-weather" not in sys.argv:
         print("\nextending the weather cache to today:")
-        code, out = sh(sys.executable, "weather.py", "fetch")
+        code, out = sh(sys.executable, os.path.join(HERE, "weather.py"), "fetch")
         tail = out.splitlines()
         print("\n".join(tail[:1] + tail[-3:]) if tail else "(no output)")
         if code:
             print("  weather extend FAILED -- density will fall back to None")
 
-    if os.path.exists("data/manual_matches.csv"):
-        n = sum(1 for _ in open("data/manual_matches.csv")) - 1
+    if os.path.exists(MANUAL):
+        n = sum(1 for _ in open(MANUAL)) - 1
         print(f"\nmanual_matches.csv: {n} extra rows will be merged\n")
 
     print("re-verifying provenance (the mirror is third party):")

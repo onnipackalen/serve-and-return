@@ -67,20 +67,26 @@ def main():
     cmd, rest = argv[0], argv[1:]
 
     if cmd == "gates":
-        bad = 0
+        bad = []
         for script, args, label in (
                 ("check.py", [], "simulator vs exact recursion"),
                 ("ratings.py", [], "estimator recovery + no leakage"),
                 ("load.py", [], "data integrity + tour average"),
+                ("venues.py", ["--gate"],
+                 "venue table consistent (unplaced new events listed)"),
                 ("players.py", [], "name resolution + line parsing"),
                 ("features.py", [], "workload derivation"),
                 ("price.py", ["--gate"],
                  "live in-event update: clock-free, no double count"),
                 ("backtest.py", ["--gate"],
                  "harness derivation == shipped weights.json")):
-            print(f"\n{'='*60}\n{label}  ({script} {' '.join(args)})\n{'='*60}")
-            bad += run(script, args) != 0
-        print(f"\n{'ALL GATES PASS' if not bad else f'{bad} GATE(S) FAILED'}")
+            name = " ".join([script] + args)
+            print(f"\n{'='*60}\n{label}  ({name})\n{'='*60}")
+            if run(script, args) != 0:
+                bad.append(name)
+        # the failed ones by name: tools/refit_chain.sh repeats this line
+        print("\n" + ("ALL GATES PASS" if not bad else
+                      f"{len(bad)} GATE(S) FAILED: {', '.join(bad)}"))
         return 1 if bad else 0
 
     if cmd not in CMDS:

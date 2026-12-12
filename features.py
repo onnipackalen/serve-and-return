@@ -54,6 +54,12 @@ ENTRY = {"": 0, "Q": 1, "WC": 2, "LL": 3, "PR": 4, "SE": 5}
 _DAYS = {}
 
 
+def _ymd(day):
+    """YYYYMMDD from days since 2000-01-01: _day's inverse."""
+    import datetime as dt
+    return (dt.date(2000, 1, 1) + dt.timedelta(days=day)).strftime("%Y%m%d")
+
+
 def _day(yyyymmdd):
     """Days since 2000-01-01 from a YYYYMMDD string.
 
@@ -576,12 +582,14 @@ def _venue(tname):
 _CCACHE = {}
 
 
-def _country(tname):
-    """Cached host nation for a tournament -- same call volume as _venue."""
-    if tname not in _CCACHE:
+def _country(tname, yyyymmdd=None):
+    """Cached host nation for a tournament -- same call volume as _venue.
+    The date picks the edition where the host changed (venues.EDITIONS)."""
+    k = (tname, yyyymmdd)
+    if k not in _CCACHE:
         from venues import country
-        _CCACHE[tname] = country(tname)
-    return _CCACHE[tname]
+        _CCACHE[k] = country(tname, yyyymmdd)
+    return _CCACHE[k]
 
 
 def home_km(m, pid):
@@ -594,7 +602,7 @@ def home_km(m, pid):
     """
     from venues import home_distance_km
     ioc = m.w_ioc if pid == m.w_id else m.l_ioc
-    return home_distance_km(ioc, m.tname)
+    return home_distance_km(ioc, m.tname, m.tourney_date)
 
 
 def home_flag(m, pid):
@@ -606,7 +614,7 @@ def home_flag(m, pid):
     away bucket and dilute exactly the contrast being measured.  The
     season-ending finals are None by design -- they rotate.
     """
-    host = _country(m.tname)
+    host = _country(m.tname, m.tourney_date)
     if not host:
         return None
     ioc = m.w_ioc if pid == m.w_id else m.l_ioc
@@ -808,10 +816,15 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
 
     if tournament and out["ioc"]:
         from venues import country as _host, home_distance_km
-        host = _host(tournament)
+        # the edition, dated as build() dates it: the event's start -- ref,
+        # the one anchor above (the caller's start, else the event's logged
+        # rows, else the price's own day) -- since a host can change by
+        # edition (venues.EDITIONS)
+        ymd = _ymd(ref)
+        host = _host(tournament, ymd)
         if host:
             out["home"] = int(out["ioc"] == host)
-        out["home_km"] = home_distance_km(out["ioc"], tournament)
+        out["home_km"] = home_distance_km(out["ioc"], tournament, ymd)
 
     ev_ids = {id(m) for m in rows}
     here = [m for m in mine if id(m) in ev_ids]

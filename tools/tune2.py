@@ -1,5 +1,11 @@
 """
-Extended sweep.   python3 tune2.py
+Extended sweep.   PYTHONPATH=. python3 tools/tune2.py [--write]
+
+SUPERSEDED, kept as the record of the 2026-09-08 sweep: tools/knobsweep.py
+sweeps the constants now, paired and on both halves (rules 1 and 32), and
+backtest.py writes fitted_params.json (rule 7).  So this prints its winner
+and writes the shipped fitted_params.json -- the one next to the code,
+wherever it is run from -- only when given --write.
 
 The first sweep put the optimum at the EDGE of the grid on two axes
 (half_life=270, train_years=5), which means it found the boundary, not the
@@ -12,6 +18,8 @@ Everything below is scored on the intersection.
 """
 
 import json
+import os
+import sys
 import time
 
 from backtest import (records, walk_forward, price_player, logloss, score,
@@ -28,6 +36,8 @@ CONFIGS = [
     (270, 150, 3),
 ]
 SCALES = (0.6, 0.75, 0.85, 1.0, 1.2, 1.4)
+FP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                  "fitted_params.json")
 
 
 if __name__ == "__main__":
@@ -79,9 +89,16 @@ if __name__ == "__main__":
     print(f"  test log loss {tll:.5f}   vs previous config {prev[0]:.5f}"
           f"   ({prev[0]-tll:+.5f})")
 
-    fp = json.load(open("fitted_params.json"))
-    fp.update({"half_life_days": hl, "prior_weight": pw, "train_years": yy,
-               "form_scale": sc, "calibration_b": b, "test_log_loss": tll,
-               "tuned_on": "2005-2026 walk-forward, common-set, train half only"})
-    json.dump(fp, open("fitted_params.json", "w"), indent=2)
-    print("\nwrote fitted_params.json")
+    new = {"half_life_days": hl, "prior_weight": pw, "train_years": yy,
+           "form_scale": sc, "calibration_b": b, "test_log_loss": tll,
+           "tuned_on": "2005-2026 walk-forward, common-set, train half only"}
+    if "--write" not in sys.argv:
+        print(f"\nnot written -- a superseded method; --write puts these into "
+              f"{FP}:\n{json.dumps(new, indent=2)}")
+        sys.exit(0)
+    fp = json.load(open(FP))
+    fp.update(new)
+    with open(FP + ".tmp", "w") as fh:
+        json.dump(fp, fh, indent=2)
+    os.replace(FP + ".tmp", FP)
+    print(f"\nwrote {FP}")
