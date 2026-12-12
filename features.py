@@ -123,6 +123,104 @@ def row(feats, m, pid):
     return feats.get(key(m.tid, m.rnd, pid, opp), {})
 
 
+# Qualifying and Challenger matches, for the workload COUNTS only.  build()
+# is fed the main tour and live_workload the main-tour match log, so until
+# 2026-12-12 matches_28d, days_rest and comeback never saw a qualifying or
+# Challenger match: a player coming off two Challengers read as cold (the
+# curve's coldest bucket) and as back from a layoff.  They now count, dated
+# d-28..d-1 for an event starting on day d -- so the event's OWN qualifying,
+# which the archive dates as the event (d), counts in neither path.  Paired
+# on 22,994 identical matches, the six curves refitted on rolling folds:
+# -0.00095 nats against the main-tour count (t 4.1, event-week clustered
+# 4.1; halves -0.00109 / -0.00080 at t 3.3 / 2.5; 4 folds of 4; -0.00210 on
+# matches with a Q or LL entrant).  Counting the event's own qualifying as
+# well (d-28..d) adds only -0.00020, t 1.8, first half alone (rule 32), and
+# a live price made before the start cannot see it.
+#
+# Challenger QUALIFYING is left out.  The archive's coverage of it swings
+# sevenfold between seasons (687 rows in 2015, 4,110 in 2016, 905 in 2019,
+# ~4,000 a season since 2022), so a count that includes it means different
+# things in different years, and it carries none of the gain: leaving it out
+# is -0.00002 (t 0.4).  Tour-level qualifying and Challenger main draws
+# count.
+#
+# These matches join nothing else -- not the run at this event, not
+# form_spw, not the injury marks -- and build() and live_workload read them
+# from this one table, through qc_count / qc_last (rule 19).
+QC_Y0 = 2011            # first season read; every row the curves score is 2015+
+_QC = {}                # pid -> sorted days of their counted Q/C matches
+_QC_EV = {}             # pid -> aligned with _QC: the event of a tour-level
+                        # qualifying row, "" for a Challenger
+_QC_LOADED = False      # an empty table (main-tour files only) is loaded too
+
+
+def qc_days():
+    """pid -> sorted days of that player's qualifying and Challenger
+    matches, Challenger qualifying left out, loaded once per process from
+    load(qual_chall=True) -- the archive's files and whatever results
+    supplement load() merges into them, so live counts are only as fresh as
+    those rows."""
+    global _QC_LOADED
+    if not _QC_LOADED:
+        from load import load
+        per = {}
+        for m in load(QC_Y0, None, qual_chall=True)[0]:
+            if m.level == "C" and m.rnd.startswith("Q"):
+                continue
+            # a tour-level qualifying row is dated, and named, as its event
+            # (qc_event_start reads the event's start off it)
+            ev = m.tname if m.level != "C" else ""
+            d = _day(m.tourney_date)
+            per.setdefault(m.w_id, []).append((d, ev))
+            per.setdefault(m.l_id, []).append((d, ev))
+        days, evs = {}, {}
+        for pid, v in per.items():
+            v.sort()
+            days[pid] = [d for d, _ev in v]
+            evs[pid] = [ev for _d, ev in v]
+        # filled before the flag is set, so a second thread never reads a
+        # half-built table (it builds its own instead)
+        _QC_EV.update(evs)
+        _QC.update(days)
+        _QC_LOADED = True
+    return _QC
+
+
+def qc_count(pid, lo, hi):
+    """Qualifying/Challenger matches this player played dated lo..hi."""
+    from bisect import bisect_left, bisect_right
+    v = qc_days().get(pid)
+    return (bisect_right(v, hi) - bisect_left(v, lo)) if v else 0
+
+
+def qc_last(pid, hi):
+    """The day of their latest qualifying/Challenger match dated on or
+    before hi, or None."""
+    from bisect import bisect_right
+    v = qc_days().get(pid)
+    i = bisect_right(v, hi) if v else 0
+    return v[i - 1] if i else None
+
+
+def qc_event_start(pid, tournament, asof_day):
+    """The start day of the edition of `tournament` that began in the 21
+    days up to asof_day (event_rows' window), read off this player's own
+    qualifying there -- the archive dates qualifying as its event -- or
+    None if he played none.  Only tour-level qualifying is read: a
+    Challenger can share a tour event's venue key ("Lyon CH", "Lyon")."""
+    from bisect import bisect_left, bisect_right
+    v = qc_days().get(pid)
+    ev = _QC_EV.get(pid)
+    if not v or not ev or len(ev) != len(v) or not tournament:
+        return None
+    k = event_key(tournament)
+    for i in range(bisect_right(v, asof_day) - 1,
+                   bisect_left(v, asof_day - 21) - 1, -1):
+        if ev[i] and event_key(ev[i]) == k:
+            return v[i]
+    return None
+
+
 def build(matches):
     """{key(tourney_id, round, player_id, opponent_id): workload} for
     every match -- two rows per match, see key().
@@ -133,8 +231,13 @@ def build(matches):
       event_sets_lost sets dropped so far at this event                 (exact)
       event_gwp       share of games won so far at this event           (exact)
       event_5setters  matches here that went the distance               (exact)
-      days_rest       days since the previous event started        (approximate)
-      matches_28d     matches in the 28 days before this event      (approximate)
+      days_rest       days since the previous event started, qualifying
+                      and Challengers included (qc_days)       (approximate)
+                      -- this event's own qualifying is not "previous"
+      matches_28d     matches in the 28 days before this event: main
+                      tour, plus qualifying and Challenger matches dated
+                      d-28..d-1 (qc_days), so not this event's own
+                      qualifying, which is dated d               (approximate)
       home            playing in their own country, or None         (exact)
       round_order     0 (RR) to 8 (final)                          (exact)
       wins_to_title   matches still to win for the title           (exact)
@@ -183,8 +286,18 @@ def build(matches):
             gl = sum(h[4][3] for h in here)
             fives = sum(1 for h in here if h[4][0] + h[4][1] >= 5)
             prev = [h for h in hist if h[1] != m.tid]
-            days_rest = (d - _day(prev[-1][0])) if prev else None
-            m28 = sum(1 for h in prev if 0 <= d - _day(h[0]) <= 28)
+            # the last match before this event at ANY level, and the count
+            # in the 28 days before it: qualifying and Challenger matches
+            # (qc_days) dated d-28..d-1, which leaves out this event's own
+            # qualifying -- the archive dates it d, and a live price made
+            # before the start cannot see it (live_workload does the same)
+            last = _day(prev[-1][0]) if prev else None
+            ql = qc_last(pid, d - 1)
+            if ql is not None and (last is None or ql > last):
+                last = ql
+            days_rest = (d - last) if last is not None else None
+            m28 = (sum(1 for h in prev if 0 <= d - _day(h[0]) <= 28)
+                   + qc_count(pid, d - 28, d - 1))
             # injury history: retirements and withdrawals in the recent past,
             # and whether this is a first match back from a long absence
             ret90 = sum(1 for h in hist
@@ -640,8 +753,10 @@ _TRAITS = None
 
 def _traits():
     """data/player_traits.json, written by tools/curves.py write: each
-    player's mean walk-forward residual, shrunk -- the live form of the
-    resid_prior curve input.  Missing file means no trait, never an error."""
+    player's mean walk-forward residual, shrunk (resid_prior and its
+    variants), and their mean debiased conversion term (conv) -- the live
+    form of the per-player curve inputs.  Missing file means no trait,
+    never an error."""
     global _TRAITS
     if _TRAITS is None:
         import json
@@ -684,14 +799,21 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     the event being priced: `start` when the caller knows it (price.
     workload_inputs reads it off the event's logged rows before the round
     cap drops them), else the start of the event's logged rows -- anyone's,
-    not only this player's -- else, when the event has logged nothing yet,
-    asof_day or the player's last logged match day, whichever is later.
+    not only this player's -- else, for an opening round with nothing of
+    the event logged yet, his own qualifying there, which the archive dates
+    as the event (qc_event_start), else asof_day or the player's last
+    logged match day, whichever is later.
     Until 2026-12-12 form_spw, age, days_rest and the layoff were anchored
     at asof_day, which for a live price is weights.json's day, and
     matches_28d at the start only once this player had a match here: a
     refit in mid-event moved the curve inputs off the ones the curves were
     fitted and scored on (rule 19).  asof_day itself only says which
     edition of the event is running (event_rows).
+
+    matches_28d, days_rest and the layoff count qualifying and Challenger
+    matches too, dated d-28..d-1 for an event starting on day d, from the
+    one table build() reads (qc_days) -- so not the event's own
+    qualifying, which the archive dates d.
 
     `entry` / `seeded` are how the player got into THIS draw, supplied by
     the caller (a --entry flag, an app control), since a first-round
@@ -730,6 +852,14 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     # round of an event alike)
     if start is None and rows:
         start = min(_day(m.tourney_date) for m in rows)
+    # the event is logged (round_says_played) when the start comes from its
+    # rows, or from the caller, who reads it off them
+    logged = start is not None
+    if start is None and tournament:
+        # nothing of the event logged yet: a qualifier's own qualifying
+        # there, which the archive dates as the event, still says when it
+        # started, so his opening round is anchored where build() anchors it
+        start = qc_event_start(pid, tournament, asof_day)
     if start is not None:
         ref = start
     else:
@@ -749,10 +879,11 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
            # the residual traits from data/player_traits.json
            "log_rank": None, "rank_gap": None,
            "resid_prior": None, "bo5_resid_prior": None,
-           "resid_365": None, "resid_surface": None,
+           "resid_365": None, "resid_surface": None, "conv": None,
            "entry": None, "seeded": None}
     tr = _traits().get(pid)
     if tr:
+        out["conv"] = tr.get("conv")
         out["resid_prior"] = tr.get("resid_prior")
         out["bo5_resid_prior"] = tr.get("bo5_resid_prior")
         out["resid_365"] = tr.get("resid_365")
@@ -818,8 +949,8 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
         from venues import country as _host, home_distance_km
         # the edition, dated as build() dates it: the event's start -- ref,
         # the one anchor above (the caller's start, else the event's logged
-        # rows, else the price's own day) -- since a host can change by
-        # edition (venues.EDITIONS)
+        # rows, else his own qualifying there, else the price's own day) --
+        # since a host can change by edition (venues.EDITIONS)
         ymd = _ymd(ref)
         host = _host(tournament, ymd)
         if host:
@@ -846,21 +977,31 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
     here_ids = {id(m) for m in here}
     prev = [m for m in mine
             if id(m) not in here_ids and _day(m.tourney_date) <= ref]
-    # matches_28d exactly as build() counts it: matches at OTHER events in
-    # the 28 days before THIS event started.  Until 2026-11-11 it counted
-    # every match in the 28 days before today, this event's included, so a
-    # player three rounds into an event read as match-fit on a live price
-    # and as cold in the residuals the matches_28d curve and the confidence
-    # band were fitted on (rule 19, again).
-    out["matches_28d"] = sum(1 for m in prev
-                             if 0 <= ref - _day(m.tourney_date) <= 28)
-    if prev:
-        last = max(_day(m.tourney_date) for m in prev)
-        out["days_rest"] = ref - last
-    # the event is logged when its start is known -- from the caller too:
-    # an opening-round price keeps none of the event's rows in the log
+    # matches_28d, days_rest and the layoff exactly as build() derives them,
+    # anchored where build() anchors every row: at the START of this event
+    # (ref, above).  Until 2026-11-11 matches_28d counted every match in the
+    # 28 days before today, this event's included, so a player three rounds
+    # into an event read as match-fit on a live price and as cold in the
+    # residuals the matches_28d curve and the confidence band were fitted
+    # on (rule 19, again).  Main-tour matches at OTHER events dated 0..28
+    # days before it, and qualifying/Challenger matches from the one table
+    # build() reads (qc_days) dated 1..28 days before it -- so this event's
+    # own qualifying counts in neither path
+    out["matches_28d"] = (sum(1 for m in prev
+                              if 0 <= ref - _day(m.tourney_date) <= 28)
+                          + qc_count(pid, ref - 28, ref - 1))
+    days = [_day(m.tourney_date) for m in prev]
+    ql = qc_last(pid, ref - 1)
+    if ql is not None:
+        days.append(ql)
+    if days:
+        out["days_rest"] = ref - max(days)
+    # the event is logged when its start is known from its rows -- or from
+    # the caller, who reads it off them: an opening-round price keeps none
+    # of the event's rows in the log.  His own qualifying there dates the
+    # event (qc_event_start) but says nothing of the main draw's rounds
     if not here and not (tournament and round_says_played(
-            rnd, start is not None,
+            rnd, logged,
             lambda: prior_edition(tournament, ref, matches))):
         out["layoff_days"] = out["days_rest"] or 0
         out["comeback"] = 1 if out["layoff_days"] >= 60 else 0
@@ -1046,6 +1187,88 @@ def recent(matches, pid, limit=10):
 
 # ------------------------------------------------------------------- gate
 
+def _gate_opening_rounds(matches, feats, opener, per_group=40):
+    """Opening rounds priced the way a live price sees them before the
+    player's first match here: from the log of EARLIER events only.
+
+    _gate's agreement check prices every row from the whole log at its
+    event's start, so `here` is never empty there and live_workload's
+    opening-round branch went unchecked.  On 2026-12-12 build() counted the
+    event's own qualifying, which the archive dates as the event, and a
+    live price made the day before could not see it: a qualifier read two
+    or three matches colder live than in the fit, and this gate passed.
+    Now:
+      * on the start day every sampled opening round must agree with
+        build() on matches_28d, days_rest and comeback;
+      * a qualifier or lucky loser whose qualifying here is on file is
+        anchored at the start by it (qc_event_start), so one and two days
+        later the three must agree too;
+      * the day before the start nothing anchors his window, so only his
+        last match before the event is comparable, and it must be
+        build()'s: the event's own qualifying counts in neither path.
+    Rows are drawn evenly over the seasons the qualifying/Challenger table
+    covers.  Returns the number of failures (0 or 1)."""
+    from bisect import bisect_left, bisect_right
+    qc_days()
+    top = max((v[-1] for v in _QC.values() if v), default=None)
+    if top is None:
+        print("  opening rounds from earlier events: no qualifying/"
+              "Challenger rows on file, not checked")
+        return 0
+    seq = sorted(matches, key=lambda m: (m.tourney_date,
+                                         SEQ_ORDER.get(m.rnd, 9)))
+    sdays = [_day(m.tourney_date) for m in seq]
+    qual, other = [], []
+    for m, d in zip(seq, sdays):
+        if (d > top or m.rnd in ("RR", "BR")
+                or ROUND_ORDER.get(m.rnd, 9) != opener.get(m.tid)):
+            continue
+        for pid, code in ((m.w_id, m.w_entry), (m.l_id, m.l_entry)):
+            v, ev = _QC.get(pid) or [], _QC_EV.get(pid) or []
+            # his own qualifying here, found by name and date -- not by
+            # event_key, the matcher qc_event_start uses
+            own = any(ev[i] == m.tname
+                      for i in range(bisect_left(v, d), bisect_right(v, d)))
+            (qual if code in ("Q", "LL") and own else other).append(
+                (m, pid, d))
+
+    def pick(xs):
+        return xs[::max(1, len(xs) // per_group)][:per_group]
+
+    qual, other = pick(qual), pick(other)
+    checked, fails = 0, []
+    for rows_, offs in ((qual, (-1, 0, 1, 2)), (other, (0,))):
+        for m, pid, d in rows_:
+            f = row(feats, m, pid)
+            earlier = seq[:bisect_left(sdays, d)]
+            for off in offs:
+                lw = live_workload(pid, d + off, m.tname, earlier)
+                checked += 1
+                if off < 0:
+                    got = (None if lw["days_rest"] is None
+                           else d + off - lw["days_rest"])
+                    want = (None if f["days_rest"] is None
+                            else d - f["days_rest"])
+                    ok = got == want
+                else:
+                    ok = all(lw[k] == f[k] for k in
+                             ("matches_28d", "days_rest", "comeback"))
+                if not ok:
+                    fails.append((m.tourney_date, m.tname, m.rnd, pid, off,
+                                  {k: (f[k], lw[k]) for k in
+                                   ("matches_28d", "days_rest", "comeback")}))
+    print(f"  opening rounds priced from earlier events only, live vs build: "
+          f"{checked - len(fails):,}/{checked:,} agree "
+          f"({len(qual)} qualifiers/lucky losers at the start -1/0/+1/+2 "
+          f"days, {len(other)} others at the start)")
+    if fails:
+        for x in fails[:5]:
+            print(f"    {x}")
+        print(f"  FAIL {len(fails)} opening-round disagreements")
+        return 1
+    return 0
+
+
 def _gate(matches):
     """Sanity properties any correct derivation must satisfy."""
     feats = build(matches)
@@ -1126,6 +1349,8 @@ def _gate(matches):
         # and they must MEAN the same thing -- every row of the window,
         # each priced from the log as it stood before it (_gate_live)
         bad += _gate_live(matches, feats)
+
+    bad += _gate_opening_rounds(matches, feats, opener)
 
     print(f"  {len(feats):,} player-match rows derived")
     print(f"  opening rounds with no prior event matches : "

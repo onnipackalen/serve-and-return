@@ -80,6 +80,21 @@ def features(min_pts, matches_28d_min, comeback):
                  surprise), which is the model's own volatility term already
                  doing its job inside the price rather than a signal about
                  it.
+
+    2026-12-12: the residual cache's matches_28d and comeback count
+    qualifying and Challenger matches dated d-28..d-1 (features.qc_days),
+    and on those counts the same thresholds sort a different set.  On the
+    later half, cold +0.0001 / +0.0058 / +0.0108 (5,664 / 5,173 / 3,534
+    matches) and comeback +0.0036 / +0.0559 / +0.0141 for none / one / both
+    (14,009 / 308 / 54; "both" was out of order before too, +0.0106 on 176);
+    GOOD / FAIR / LOW +0.0001 / +0.0060 / +0.0497 (5,664 / 8,345 / 362), in
+    order on both halves.  NOT shipped: a live price reads no qualifying or
+    Challenger result after the archive's 2026-06-01 stop, so it sorts on
+    main-tour counts, and confidence_model.json keeps the main-tour
+    measurement (+0.0007 / +0.0042 / +0.0185 on 3,082 / 9,933 / 1,356) --
+    the bands a live price is actually in -- until those results reach the
+    as-of day (see MEASURED_DEFICIT).  `fit` on this cache would write the
+    every-level numbers.
     """
     return {
         # not fitted: below the harness's floor there is no measurement
@@ -133,6 +148,19 @@ BANDS = [(0, 0, "GOOD"), (1, 2, "FAIR"), (3, 99, "LOW")]
 # LOW 0.0314 -> 0.0307 (996 / 3,518 / 452 matches); the 2026-11-28 chain had
 # printed the same new dict and it was not copied.  2026-12-10 (the
 # round-robin and bronze-match fixes): GOOD 0.0131 -> 0.0130.
+# 2026-12-12: NOT moved, on purpose.  matches_28d and comeback now count
+# qualifying and Challenger matches (features.qc_days), and on those counts
+# the same thresholds give GOOD / FAIR / LOW +0.0170 / +0.0196 / +0.0661 on
+# 1,949 / 2,902 / 115 matches (the odds-joined cache re-keyed without the
+# walk: model and closing prices identical row for row).  But a live price
+# reads no qualifying/Challenger result after the archive's 2026-06-01 stop,
+# so it sorts on main-tour counts, and the numbers below were measured on
+# main-tour counts: they describe the matches it actually puts in each
+# band.  338 of the 452 main-tour LOW matches leave LOW on the new counts,
+# at +0.0186, which is why the new LOW reads so much worse.  Until the
+# qualifying/Challenger results reach the as-of day (handoff Next step 0),
+# keep these even though the chain's `disagree.py bands` prints the new
+# dict; copy that in when they do.
 MEASURED_DEFICIT = {"GOOD": 0.0130, "FAIR": 0.0201, "LOW": 0.0307}
 
 

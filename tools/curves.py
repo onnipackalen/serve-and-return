@@ -133,6 +133,9 @@ BUCKETS = {
     # the model), resid_surface the mean on this row's surface only.
     "resid_365":      [-1, -0.06, -0.025, -0.005, 0.005, 0.025, 0.06, 1],
     "resid_surface":  [-1, -0.04, -0.015, -0.005, 0.005, 0.015, 0.04, 1],
+    # 2026-12-12: does this player win more matches than their own points in
+    # them imply?  annotate_conv.
+    "conv":           [-1, -0.03, -0.015, -0.005, 0.005, 0.015, 0.03, 1],
 }
 SHRINK_K = 400.0        # rows before a bucket mean stands mostly on its own
 TRAIT_K = float(os.environ.get("TENNIS_TRAIT_K") or 40.0)   # matches before a player's own residual mean counts
@@ -236,6 +239,162 @@ def trait_reliability(rows, min_n=40, seed=0):
     return out
 
 
+# --- conv: wins beyond the match's own points (2026-12-12) -----------------
+#
+# resid_prior asks whether a player beats the PRICE, which mixes how well
+# the ratings knew them with how they turn points into matches.  conv asks
+# the second question directly: c = y - P_iid(the match's own serve-point
+# rates), the result minus what an iid point model gives for the points the
+# two players actually won -- break points and tiebreaks converted, scoreboard
+# pressure.  Per match its mean square is 0.060 (debiased, 457,666 terms
+# since 1991) against 0.209 for y - p in the residual cache, and it can be
+# read on every match with serve stats, qualifying and Challengers
+# included, which resid_prior (priced main-tour rows only) never sees.
+#
+# DEBIASED.  Under a pure iid model c is not zero on average: the realised
+# rates are noisy, P_iid is concave above 0.5, so a favourite collects
+# E[c] = h(f) > 0 from the arithmetic alone (+0.055 at f = 0.85) and the raw
+# trait reads "is usually the favourite".  Each match's c has h(f) taken
+# off, with f the pre-match chance from an Elo over every main, qualifying
+# and Challenger result, which knows nothing about the match's own points.
+#
+# MEASURED 2026-12-12 AND NOT ADOPTED: it is computed into the cache so it
+# can be re-asked, and written to data/player_traits.json only once it is in
+# the written set.  Replacing resid_prior on the six curves (matches_28d
+# counting qualifying and Challenger matches, features.qc_days), paired on
+# 22,994 matches: -0.00073, t 2.20 (event-week clustered 2.21), but halves
+# -0.00056 / -0.00090 at t 1.1 / 2.0, folds -0.00120 / +0.00007 / -0.00022
+# / -0.00159, and fitted before 2020 and scored after -0.00054 (t 1.4).
+# Undebiased -0.00075 (t 2.3; halves t 1.2 / 2.1); beside resid_prior
+# -0.00052 (t 1.5).  Its gain over resid_prior is the qualifying and
+# Challenger terms: built from main-tour terms alone it scores the same as
+# resid_prior (-0.00000, t 0.0), and adding the other levels' terms is
+# -0.00073 (t 2.8; halves t 0.8 / 3.1).
+# Those rows stop on 2026-06-01 in the archive: re-ask it once they are
+# restored -- as a REPLACEMENT (`loo` on the set with conv for
+# resid_prior), never with `add`, which puts it beside resid_prior.
+CONV_K = 80.0          # the per-player mean is shrunk by n/(n+K)
+CONV_MIN = 10          # fewer prior matches than this: no read (None)
+CONV_Y0 = 1991         # first season whose matches count
+CONV_ELO_Y0 = 1985     # the debiasing Elo starts earlier, so 1991 is not cold
+CONV_MIN_SVPT = 20     # both players served at least this many points
+# h(f, best_of) = E[y - P_iid(realised rates)] for the player whose true
+# pre-match chance is f >= 0.5, by simulation: points played iid at serve
+# levels 0.62 and 0.66 (averaged; they differ by less than the noise), 60,000
+# best-of-three and 40,000 best-of-five matches per row, seed 7 (the
+# 2026-12-11 review: cache/review-20261211/evidence/v-acc-structure-2-refute/
+# htable.py, git-ignored).  h(1 - f) = -h(f).
+IID_BIAS = {
+    3: ((0.5, 0.0), (0.5496, 0.0107), (0.5985, 0.0187), (0.6458, 0.0275),
+        (0.6909, 0.0345), (0.7333, 0.0432), (0.7726, 0.0474), (0.8082, 0.0528),
+        (0.8403, 0.0547), (0.8931, 0.0560), (0.9319, 0.0535), (0.9587, 0.0478),
+        (0.9822, 0.0358), (0.9932, 0.0241), (0.9989, 0.0107)),
+    5: ((0.5, 0.0), (0.5619, 0.0118), (0.6224, 0.0240), (0.6799, 0.0363),
+        (0.7334, 0.0428), (0.7818, 0.0474), (0.8248, 0.0554), (0.8618, 0.0544),
+        (0.8932, 0.0548), (0.9397, 0.0513), (0.9685, 0.0421), (0.9848, 0.0320),
+        (0.9956, 0.0190), (0.9989, 0.0096), (0.9999, 0.0025)),
+}
+
+
+def _iid_bias(f, bo):
+    """h(f, bo) for an array of pre-match chances f (see IID_BIAS)."""
+    import numpy as np
+    fs, hs = zip(*IID_BIAS[bo])
+    hi = np.where(f >= 0.5, f, 1.0 - f)
+    h = np.interp(hi, fs, hs)
+    return np.where(f >= 0.5, h, -h)
+
+
+def _elo_in_format(p, bo):
+    """An Elo chance, which pools every format, in this match's format:
+    the serve gap (around 0.64) that gives p over three sets, priced over
+    `bo` sets."""
+    import numpy as np
+    from fastmatch import win_prob
+    if bo == 3:
+        return p
+    gaps = np.linspace(-0.4, 0.4, 801)
+    f3 = np.array([win_prob(0.64 + g / 2, 0.64 - g / 2, 3) for g in gaps])
+    fb = np.array([win_prob(0.64 + g / 2, 0.64 - g / 2, bo) for g in gaps])
+    return np.interp(np.interp(p, f3, gaps), gaps, fb)
+
+
+def conv_events(y1=None):
+    """pid -> (days, cum): the days of a player's conv terms, in order, and
+    the running sum of the terms (cum[i] = sum of the first i), over every
+    completed main-tour, qualifying and Challenger match since CONV_Y0 with
+    serve stats (both players CONV_MIN_SVPT+ points).
+
+    The Elo walks a day at a time and predicts every match of a day before
+    it learns any of them, so no term's debiasing saw its own result."""
+    import numpy as np
+    from fastmatch import win_prob
+    from fit import to_day
+    from load import load
+    ms = [(to_day(m.tourney_date), m) for qc in (False, True)
+          for m in load(CONV_ELO_Y0, y1, qual_chall=qc)[0]]
+    ms.sort(key=lambda x: x[0])            # stable: main before qual/Chall
+    d0 = to_day(f"{CONV_Y0}0101")
+    R = collections.defaultdict(lambda: 1500.0)
+    N = collections.defaultdict(int)
+    obs = []                               # (day, w, l, P_iid, Elo p, bo)
+    i = 0
+    while i < len(ms):
+        day = ms[i][0]
+        j = i
+        while j < len(ms) and ms[j][0] == day:
+            j += 1
+        upd = []
+        for _d, m in ms[i:j]:
+            if not m.completed or m.best_of not in (3, 5):
+                continue
+            pw = 1.0 / (1.0 + 10 ** ((R[m.l_id] - R[m.w_id]) / 400.0))
+            upd.append((m.w_id, m.l_id, pw))
+            if (day >= d0 and m.has_stats and m.w_svpt >= CONV_MIN_SVPT
+                    and m.l_svpt >= CONV_MIN_SVPT):
+                obs.append((day, m.w_id, m.l_id,
+                            win_prob(m.w_won / m.w_svpt, m.l_won / m.l_svpt,
+                                     m.best_of), pw, m.best_of))
+        for w, l, pw in upd:
+            # FiveThirtyEight's K: big steps while a player is new
+            R[w] += 250.0 / (N[w] + 5) ** 0.4 * (1.0 - pw)
+            R[l] -= 250.0 / (N[l] + 5) ** 0.4 * (1.0 - pw)
+            N[w] += 1
+            N[l] += 1
+        i = j
+    c = np.array([1.0 - o[3] for o in obs])     # the winner's y - P_iid
+    pe = np.array([o[4] for o in obs])
+    bo = np.array([o[5] for o in obs])
+    for b in (3, 5):
+        s = bo == b
+        c[s] -= _iid_bias(_elo_in_format(pe[s], b), b)
+    per = collections.defaultdict(list)
+    for (day, w, l, *_rest), x in zip(obs, c.tolist()):
+        per[w].append((day, x))
+        per[l].append((day, -x))
+    out = {}
+    for pid, v in per.items():
+        cum = [0.0]
+        for _d, x in v:
+            cum.append(cum[-1] + x)
+        out[pid] = ([d for d, _x in v], cum)
+    return out
+
+
+def annotate_conv(rows, ev=None):
+    """r["f"]["conv"]: the player's mean debiased conv term over matches on
+    strictly EARLIER days, shrunk by n/(n+CONV_K); None under CONV_MIN.
+    Every round of an event carries its start date, so a row never sees its
+    own event -- a qualifier's qualifying included (rule 14)."""
+    import bisect
+    ev = conv_events() if ev is None else ev
+    for r in rows:
+        days, cum = ev.get(r["pid"], ((), (0.0,)))
+        n = bisect.bisect_left(days, r["day"])
+        r["f"]["conv"] = (cum[n] / (n + CONV_K)) if n >= CONV_MIN else None
+    return rows
+
+
 def build_cache(y0=2015, y1=None):
     import backtest as B
     import features as F
@@ -331,6 +490,7 @@ def build_cache(y0=2015, y1=None):
                          "den": den.get(pid, 0.0), "form_sd": sd.get(pid),
                          "f": {k: f.get(k) for k in BUCKETS}})
     annotate_traits(rows)
+    annotate_conv(rows, conv_events(y1))
     with open(CACHE, "w") as fh:
         json.dump(rows, fh)
     print(f"  cached {len(rows):,} player-rows -> {CACHE}")
@@ -769,7 +929,7 @@ def _shipped_k():
         return 1.0
 
 
-def player_traits(rows):
+def player_traits(rows, ev=None, conv=False):
     """pid -> the per-player residual traits a LIVE price reads.
 
     Live pricing has no walk-forward residual for a match that has not
@@ -778,6 +938,12 @@ def player_traits(rows):
     out-of-sample with respect to the fit that priced it, and a live match
     is after all of them, so this is the same quantity annotate_traits
     gives a historical row, evaluated at the end of the log.
+
+    With conv=True (write() passes it when the conv curve is adopted) each
+    player also gets `conv`, annotate_conv's mean over every term on file
+    (conv_events, recomputed from the archive when `ev` is not given), for
+    every player with CONV_MIN terms -- most of whom have no cached row,
+    because their matches are qualifying and Challengers.
     """
     tot = collections.defaultdict(lambda: [0.0, 0])
     b5 = collections.defaultdict(lambda: [0.0, 0])
@@ -813,6 +979,14 @@ def player_traits(rows):
         if sf:
             e["surf"] = sf
         out[pid] = e
+    if not conv:
+        return out
+    ev = conv_events() if ev is None else ev
+    for pid, (days, cum) in ev.items():
+        n = len(days)
+        if n >= CONV_MIN:
+            out.setdefault(pid, {}).update(
+                conv=round(cum[n] / (n + CONV_K), 6), n_conv=n)
     return out
 
 
@@ -859,8 +1033,8 @@ def write(rows, names=None, k=None, path=None):
         curves[nm] = {str(b): round(v, 6) for b, v in sorted(c.items())}
         counts[nm] = {str(b): v for b, v in sorted(n.items())}
     if any(nm in ("resid_prior", "bo5_resid_prior", "resid_365",
-                  "resid_surface") for nm in names):
-        tr = player_traits(rows)
+                  "resid_surface", "conv") for nm in names):
+        tr = player_traits(rows, conv="conv" in names)
         with open(TRAITS, "w") as fh:
             json.dump(tr, fh)
         print(f"  wrote {TRAITS}  ({len(tr):,} players)")
@@ -872,7 +1046,19 @@ def write(rows, names=None, k=None, path=None):
             "that fitted the ratings), shrunk toward zero by n/(n+%g), and "
             "validated on rolling time folds with the adjustment applied "
             "ANTISYMMETRICALLY and in LOG-ODDS, which is how price.py "
-            "applies them. SIX curves since 2026-12-10: worth -0.00403 nats out of sample "
+            "applies them. 2026-12-12: matches_28d, days_rest and comeback count "
+            "tour-level qualifying and Challenger main-draw matches dated d-28..d-1 for an "
+            "event starting on day d (features.qc_days: not the event's own qualifying, "
+            "which the archive dates d, and not Challenger qualifying); against the "
+            "main-tour count that is -0.00096 paired on 22,990 identical matches (t -4.2, "
+            "halves t -3.4 / -2.5, 4 folds of 4), and the six refitted on that cache are "
+            "worth -0.00498 (no curves 0.60836 -> 0.60338, 57,484 player-rows, 4 folds of "
+            "4; k=1.25 -0.00015 against k=1 at t -1.1, k=1.5 +0.00013 -- k stays 1). Cost "
+            "of dropping (2026-12-12): matches_28d +0.00173, resid_prior +0.00096, age "
+            "+0.00083, entry +0.00073, form_spw +0.00020, home +0.00010. conv in place of "
+            "resid_prior measured -0.00073 and was NOT adopted (t -1.1 on the first half; "
+            "see conv_events). "
+            "SIX curves since 2026-12-10: worth -0.00403 nats out of sample "
             "(data through 2026-11-24, 57,484 player-rows, 4 folds of 4; no curves 0.60836 -> "
             "0.60433; k=1.25 -0.00400, k=1.5 -0.00357, the train-chosen scale 0.60463 -- k "
             "stays 1). Cost of dropping (2026-12-10): entry +0.00097, age +0.00090, "

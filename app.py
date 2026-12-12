@@ -105,6 +105,7 @@ class State:
 
         # warm the lazily-built caches on this thread
         win_prob(0.65, 0.65, 3)
+        F.qc_days()        # qualifying/Challenger days: matches_28d, layoff
         try:
             import fastgames as FG
             FG.distribution(0.65, 0.65, 3)
