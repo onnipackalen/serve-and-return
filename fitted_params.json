@@ -44,10 +44,22 @@
   "train_years": 5,
   "test_log_loss": 0.60904974378977,
   "test_matches": 22390,
+  "test_cut_day": 6376,
+  "records_from": 2005,
   "elo_log_loss": 0.6180072585726606,
   "elo_main_log_loss": 0.6276723058809967,
   "elo_k_main": 16,
   "elo_margin_t": 6.924079611470306,
+  "elo_margin_t_week": 6.585906427440652,
+  "elo_surface_log_loss": 0.6114936150952742,
+  "elo_surface_k": 350,
+  "elo_surface_shape": 0.5,
+  "elo_surface_blend": 0.4,
+  "elo_surface_margin": 0.0024438713055042905,
+  "elo_surface_margin_t": 2.050370348381674,
+  "elo_surface_margin_t_week": 1.9803147490908346,
+  "elo_surface_margin_train": 0.0016884795815023423,
+  "elo_surface_margin_train_t": 1.4171303625845804,
   "test_log_loss_uncalibrated": 0.60904974378977,
   "test_log_loss_calibrated": 0.6091894445354212,
   "test_ladder": [
@@ -89,5 +101,69 @@
   "scorable_matches": 43362,
   "news_w": 1.0,
   "fitted_on": "2005-2026 walk-forward, train half (20972 matches)",
-  "note": "Calibration DISABLED (b=1.0). Measured slope 1.019, but applying it made test log loss WORSE (0.60905 -> 0.60919): fitting per-player form_sd absorbs the overconfidence it was built to fix. dens_w is fitted but worth ~0.00006 on moneyline -- air density is symmetric, so its value should show up on games totals, not match winner. Refit with backtest.py after any model change."
+  "note": "Calibration DISABLED (b=1.0). Measured slope 1.019, but applying it made test log loss WORSE (0.60905 -> 0.60919): fitting per-player form_sd absorbs the overconfidence it was built to fix. dens_w is fitted but worth ~0.00006 on moneyline -- air density is symmetric, so its value should show up on games totals, not match winner. Refit with backtest.py after any model change.",
+  "elo_after_curves": {
+    "test_matches": 22390,
+    "model_log_loss": 0.6090715430557778,
+    "model_curves_log_loss": 0.6050162963244389,
+    "curves": [
+      "matches_28d",
+      "home",
+      "age",
+      "form_spw",
+      "resid_prior",
+      "entry"
+    ],
+    "k": 1.0,
+    "plain": {
+      "log_loss": 0.6180072585726606,
+      "margin_before": 0.008935715516882731,
+      "t_before": 6.942473593089612,
+      "margin": 0.012990962248221674,
+      "t": 9.851105341913234,
+      "t_week": 9.471251281533371,
+      "halves": [
+        {
+          "n": 11195,
+          "margin_before": 0.010195899009313366,
+          "t_before": 5.59569482523716,
+          "margin": 0.013882440584622815,
+          "t": 7.353268636132831
+        },
+        {
+          "n": 11195,
+          "margin_before": 0.007675532024452099,
+          "t_before": 4.221044162870954,
+          "margin": 0.012099483911820532,
+          "t": 6.569495818566386
+        }
+      ]
+    },
+    "surface": {
+      "log_loss": 0.6114936150952742,
+      "margin_before": 0.0024220720394963675,
+      "t_before": 2.0281990916607646,
+      "margin": 0.006477318770835308,
+      "t": 5.320495981944758,
+      "t_week": 5.052804059440545,
+      "halves": [
+        {
+          "n": 11195,
+          "margin_before": 0.0025357625495996826,
+          "t_before": 1.4565049440205955,
+          "margin": 0.006222304124909132,
+          "t": 3.4474249907464904
+        },
+        {
+          "n": 11195,
+          "margin_before": 0.0023083815293930515,
+          "t_before": 1.4117444492851035,
+          "margin": 0.006732333416761486,
+          "t": 4.119303319883015
+        }
+      ]
+    },
+    "computed": "2026-12-12",
+    "note": "The price that ships (walk-forward model plus the residual curves, fitted on earlier rolling folds and applied out of sample at price.py's magnitude) against each Elo on backtest's test half; margin = Elo's log loss minus the price's, t paired, t_week clustered by tournament week, halves = the test half's earlier and later matches, before and after the curves. Written by `tools/curves.py elo` only when its matches and Elos are backtest's; backtest.py, `curves.py build` and `curves.py write` drop it, since each can move what it measured."
+  }
 }

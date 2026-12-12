@@ -18,6 +18,13 @@ Method, and the parts that matter:
   * both sides are scored on the SAME matches, oriented the same way
     (probability assigned to the player who actually won), so log loss is
     directly comparable.
+  * the matches are the ones the walk-forward headline scores: both
+    players with backtest.MIN_PTS (1,500) service points behind their
+    ratings at match time, and serve stats in the archive.  A joined match
+    outside that is DROPPED, and so is one that two odds rows joined, whose
+    own closing price is then unknown; the drops are counted by cause,
+    printed and saved beside the gap -- a market check that only covers the
+    well-measured players has to say so.
 
 Beating closing on log loss is a strong claim and unlikely.  Matching it
 would already be notable.  Losing to it by a little tells you where the gap
@@ -42,9 +49,25 @@ from join import archive_matches, join
 from load_odds import load_season, devig
 
 
-def record(year, rows, buckets):
+# why a joined match was not scored, in the order they are tested
+DROPS = {
+    "duplicate_join": "two or more odds rows joined it (the join's date "
+                      "window reached another event's match), so which "
+                      "closing price is its own is not known",
+    "under_min_pts": f"a player under {B.MIN_PTS:,} service points at match "
+                     "time (backtest.MIN_PTS, the headline's floor)",
+    "walkover": "a walkover: no match was played",
+    "no_stats": "no usable serve stats in the archive, so no rating row",
+    "no_price": "no usable closing price",
+}
+
+
+def record(year, rows, buckets, joined, dropped):
     """Leave the headline where the app can read it: data/market_check.json,
-    one entry per season, overwritten each time the season is re-scored."""
+    one entry per season, overwritten each time the season is re-scored.
+    joined is how many archive matches the odds rows found (two rows on one
+    match count once); dropped counts the joined matches not scored, by
+    DROPS key, so n + the drops = joined."""
     path = os.path.join(ROOT, "data", "market_check.json")
     try:
         with open(path) as fh:
@@ -60,10 +83,18 @@ def record(year, rows, buckets):
                         "model": logloss([x[0] for x in v]),
                         "closing": logloss([x[1] for x in v])}
                     for b, v in buckets.items() if v},
+        "joined": joined,
+        "min_pts": B.MIN_PTS,
+        "dropped": {k: dropped[k] for k in DROPS if dropped.get(k)},
         "computed": dt.date.today().isoformat(),
         "note": "walk-forward model before the residual curves and news, "
                 "against Pinnacle closing devigged proportionally; buckets "
-                "are |model - closing|",
+                "are |model - closing|. Scored only where both players "
+                f"have {B.MIN_PTS:,}+ service points at match time "
+                "(backtest.MIN_PTS, as the walk-forward headline is), "
+                "the match has serve stats and one odds row joined it: of "
+                "`joined` archive matches, `dropped` counts those left "
+                "out, by cause",
     }
     with open(path, "w") as fh:
         json.dump(cur, fh, indent=2)
@@ -90,6 +121,18 @@ def main():
     matches = archive_matches(year - 1, year + 1)
     pairs, fails, _unres = join(odds, matches)
     print(f"joined {len(pairs):,}/{len(odds):,} odds rows to archive matches")
+    # One archive match, one odds row.  A date window can hand the same
+    # pair's match at the next event a second row (review #75: the 2025
+    # Rome final's odds on Roland Garros's final); which closing price is
+    # that match's own is then unknown, so it is not scored.  `joined`
+    # counts archive matches, not odds rows.
+    claims = collections.Counter(id(m) for _o, m in pairs)
+    joined = len(claims)
+    if joined < len(pairs):
+        print(f"  ! {len(pairs) - joined:,} of those rows joined an archive "
+              f"match another row had joined: "
+              f"{sum(1 for c in claims.values() if c > 1):,} matches, left "
+              f"out below")
 
     # walk-forward model prices, from the model that ships: every refit sees
     # the history weights.build loads (backtest.history_from).  Until
@@ -114,15 +157,28 @@ def main():
             tup, scale, style_w=0.0, h2h_w=0.0, dens_w=dens_w)
     print(f"  priced {len(model_p):,} matches")
 
-    rows = []
+    # every match the walk could price.  One of these it did not price had
+    # a player under MIN_PTS: past its burn-in, that is walk_forward's only
+    # filter.  A joined match not in here has no serve stats.
+    rated = {(r[0], r[B.R_TID], r[B.R_RND], r[1], r[2]) for r in recs}
+    rows, dropped, seen = [], collections.Counter(), set()
     for o, m in pairs:
+        if claims[id(m)] > 1:
+            if id(m) not in seen:
+                seen.add(id(m))
+                dropped["duplicate_join"] += 1
+            continue
         key = (to_day(m["date"].strftime("%Y%m%d")), m["tid"], m["round"],
                m["w_id"], m["l_id"])
         mp = model_p.get(key)
         if mp is None:
+            dropped["under_min_pts" if key in rated else
+                    "walkover" if "W/O" in m["score"].upper() else
+                    "no_stats"] += 1
             continue
         bp = devig(o["psw"], o["psl"])
         if bp is None:
+            dropped["no_price"] += 1
             continue
         rows.append((mp, bp, o, m))
 
@@ -131,8 +187,13 @@ def main():
 
     mps = [r[0] for r in rows]
     bps = [r[1] for r in rows]
-    print(f"\nscored on {len(rows):,} matches "
-          f"(both a model price and a closing price)\n")
+    print(f"\nscored on {len(rows):,} of the {joined:,} joined matches "
+          f"(both a model price and a closing price); dropped "
+          f"{sum(dropped.values()):,}:")
+    for k, why in DROPS.items():
+        if dropped.get(k):
+            print(f"  {dropped[k]:>6,}  {why}")
+    print()
 
     print(f"  {'':<26} {'log loss':>9} {'brier':>8} {'acc':>7}")
     for nm, ps in (("model (walk-forward)", mps),
@@ -160,7 +221,8 @@ def main():
         print(f"    {b:<7} n={len(v):>5}   model {m_:.4f}   closing {k_:.4f}   "
               f"gap {m_-k_:+.4f}")
 
-    print(f"\n  recorded in {os.path.relpath(record(year, rows, buckets), ROOT)}")
+    print(f"\n  recorded in "
+          f"{os.path.relpath(record(year, rows, buckets, joined, dropped), ROOT)}")
 
     # flat-stake test: bet when the model thinks the price is wrong
     print("\n  flat-stake betting on model edge (1 unit, closing price):")

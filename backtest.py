@@ -15,8 +15,11 @@ while the harness carried a recent-form carry-over the CLI never shipped.
 form_scale, the calibration slope and six residual curves were all fitted
 against a model nobody could run.  Rule 19, learned again.
 
-The one thing the CLI applies that this cannot is player news: there is
-no archive of what the news said on the morning of each historical match.
+Two things the CLI applies that this cannot: player news, since there is
+no archive of what the news said on the morning of each historical match,
+and the residual curves, which are fitted on this harness's own residuals
+-- tools/curves.py scores them out of sample, and `curves.py elo` scores
+the price with them against the Elos below.
 
 Scored against baselines, in increasing order of how much they hurt:
 
@@ -24,6 +27,11 @@ Scored against baselines, in increasing order of how much they hurt:
   Elo         knows only who beat whom -- no serve, no return, no points.
               If the point model cannot beat Elo, Barnett-Clarke is not
               earning its complexity and the premise needs revisiting.
+              Two of them, both learning from the same results as the
+              ratings and both tuned on the train half: one rating per
+              player, and the surface-blended Elo (an overall and a
+              per-surface rating, FiveThirtyEight style), the stronger one
+              and the margin that counts.
   tour-wide   the single-number rating with tour-wide form volatility --
               the pricing path with every per-player layer switched off.
 
@@ -119,6 +127,21 @@ def records(y0, y1):
     return out
 
 
+def _elo_seq(recs, supp):
+    """(day, scored, index, winner, loser, surface): the order both Elos
+    learn in, so the two baselines differ only in how they rate.
+
+    supp rows are learned from and never scored.  They go first on a
+    shared day: a Challenger and a tour event dated the same week are
+    concurrent, and neither order is known, so the choice only has to be
+    fixed."""
+    seq = [(r[0], 1, i, r[1], r[2], r[W.R_SURF]) for i, r in enumerate(recs)]
+    if supp:
+        seq += [(r[0], 0, -1, r[1], r[2], r[W.R_SURF]) for r in supp]
+        seq.sort(key=lambda x: (x[0], x[1], x[2]))
+    return seq
+
+
 def elo_baseline(recs, k=24, base=1500.0, decay=1.0, supp=None):
     """Standard Elo, walk-forward by construction: predict then update.
 
@@ -126,6 +149,9 @@ def elo_baseline(recs, k=24, base=1500.0, decay=1.0, supp=None):
     results (the qualifying and Challenger supplement the ratings are
     fitted on) that Elo LEARNS from, interleaved by day, and is never
     scored -- the same courtesy the model gets.
+
+    One rating per player, blind to surface.  elo_surface is the stronger
+    baseline, and the one the headline is measured against.
 
     K is TUNED on the training split below.  Until 2026-12-10 the loser's
     update read `kb * (0 - pa)`, with pa the WINNER's expected score, so an
@@ -136,14 +162,7 @@ def elo_baseline(recs, k=24, base=1500.0, decay=1.0, supp=None):
     broken baseline reported.
     """
     R, n, preds = defaultdict(lambda: base), defaultdict(int), []
-    seq = [(r[0], 1, i, r[1], r[2]) for i, r in enumerate(recs)]
-    if supp:
-        # supplement rows first on a shared day: a Challenger and a tour
-        # event dated the same week are concurrent, and neither order is
-        # known, so the choice only has to be fixed
-        seq += [(r[0], 0, -1, r[1], r[2]) for r in supp]
-        seq.sort(key=lambda x: (x[0], x[1], x[2]))
-    for t, scored, i, a, b in seq:
+    for t, scored, i, a, b, _s in _elo_seq(recs, supp):
         pa = 1.0 / (1.0 + 10 ** ((R[b] - R[a]) / 400.0))
         if scored:
             preds.append(pa)
@@ -154,6 +173,49 @@ def elo_baseline(recs, k=24, base=1500.0, decay=1.0, supp=None):
         R[b] -= kb * (1 - pa)
         n[a] += 1; n[b] += 1
     return preds
+
+
+def elo_surface(recs, c=250.0, shape=0.4, off=5.0, base=1500.0, supp=None):
+    """A surface-blended Elo, FiveThirtyEight style: the Elo a tennis
+    modeller would reach for, so the honest baseline (review 2026-12-11,
+    #18: the surface-blind elo_baseline flattered the model by 0.0065 nats
+    on the 2026-12-12 test half).
+
+    Every player has an overall rating and one per surface.  Each moves by
+    K = c / (n + off)^shape, n the matches that rating has already seen, so
+    a newcomer moves fast and an established player slowly; the overall
+    rating learns from every match, a surface rating only from matches on
+    its surface.  The prediction reads a blend of the two (elo_blend).
+
+    Returns, per row of recs, the winner-minus-loser differences of the
+    overall and of the surface ratings before the match, so one walk serves
+    every blend weight.  supp is learned from and never scored, in the same
+    order as elo_baseline (_elo_seq).  c, shape and the weight are TUNED on
+    the training split below.
+    """
+    R, n = defaultdict(lambda: base), defaultdict(int)
+    S, ns = defaultdict(lambda: base), defaultdict(int)
+    out = []
+    for t, scored, i, a, b, s in _elo_seq(recs, supp):
+        ra, rb, sa, sb = R[a], R[b], S[a, s], S[b, s]
+        if scored:
+            out.append((ra - rb, sa - sb))
+        e = 1.0 / (1.0 + 10 ** ((rb - ra) / 400.0))
+        R[a] = ra + c / (n[a] + off) ** shape * (1.0 - e)
+        R[b] = rb - c / (n[b] + off) ** shape * (1.0 - e)
+        n[a] += 1; n[b] += 1
+        e = 1.0 / (1.0 + 10 ** ((sb - sa) / 400.0))
+        S[a, s] = sa + c / (ns[a, s] + off) ** shape * (1.0 - e)
+        S[b, s] = sb - c / (ns[b, s] + off) ** shape * (1.0 - e)
+        ns[a, s] += 1; ns[b, s] += 1
+    return out
+
+
+def elo_blend(diffs, w):
+    """P(winner) from elo_surface's rating differences: weight w on the
+    surface rating, 1 - w on the overall one."""
+    return [1.0 / (1.0 + 10 ** (-((1.0 - w) * do + w * ds) / 400.0))
+            for do, ds in diffs]
 
 
 def _fit_block(recs, supp, t, half_life, prior_weight, train_years, hlf):
@@ -400,6 +462,26 @@ def paired_t(ps_base, ps_new):
     return mu, (mu / (sd / math.sqrt(n)) if sd else 0.0)
 
 
+def clustered_t(ps_base, ps_new, groups):
+    """paired_t's t with a cluster-robust standard error.
+
+    Matches in one tournament week share conditions, draws and players, so
+    they are not independent draws; summing the per-match differences
+    within each group before taking the variance allows for that.  groups
+    holds one key per match, e.g. the week, recs[i][0] // 7."""
+    d = [-math.log(max(x, 1e-12)) + math.log(max(y, 1e-12))
+         for x, y in zip(ps_base, ps_new)]
+    n = len(d)
+    mu = sum(d) / n
+    acc = defaultdict(float)
+    for x, g in zip(d, groups):
+        acc[g] += x - mu
+    G = len(acc)
+    var = (sum(v * v for v in acc.values()) / n ** 2 * G / (G - 1)
+           if G > 1 else 0.0)
+    return mu / math.sqrt(var) if var else 0.0
+
+
 def fit_calibration(ps):
     """Fit p -> expit(b * logit(p)).  Returns b.
 
@@ -558,6 +640,37 @@ if __name__ == "__main__":
     if best_k in (elo_grid[0], elo_grid[-1]):
         print(f"   ! K={best_k} is at the edge of the grid -- widen it")
 
+    # The surface-blended Elo, on the same results: C and shape of its K
+    # schedule and the weight on the surface rating, all on TRAIN.  One walk
+    # per (C, shape) serves every weight, since the weight only reads the
+    # ratings.  C and shape trade off along a ridge, so both grids are wide
+    # enough to hold it.
+    s_grid_c = (50, 75, 100, 150, 200, 250, 350, 500, 700)
+    s_grid_sh = (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+    s_grid_w = tuple(x / 10 for x in range(11))
+    print("\nfit on TRAIN: surface-blended Elo, K = C/(n+5)^shape, weight w "
+          "on the surface rating\n   (main tour + qual/Challenger; the best "
+          "shape and w for each C)")
+    s_best, s_ll = None, 1e9
+    for c_ in s_grid_c:
+        c_best, c_ll = None, 1e9
+        for sh in s_grid_sh:
+            diffs = elo_surface(recs, c_, sh, supp=supp_e)
+            d_tr = [diffs[i] for i in tr]
+            for w_ in s_grid_w:
+                ll = logloss(elo_blend(d_tr, w_))
+                if ll < c_ll: c_ll, c_best = ll, (sh, w_)
+                if ll < s_ll: s_ll, s_best = ll, (c_, sh, w_, diffs)
+        print(f"   C {c_:<4} shape {c_best[0]:.1f}  w {c_best[1]:.1f}   "
+              f"{c_ll:.5f}")
+    s_c, s_sh, s_w, s_diffs = s_best
+    elo_s = elo_blend(s_diffs, s_w)
+    print(f"   -> C {s_c}, shape {s_sh:.1f}, w {s_w:.1f}")
+    # (shape 0 is a constant K, a bound rather than an edge)
+    if s_c in (s_grid_c[0], s_grid_c[-1]) or s_sh == s_grid_sh[-1]:
+        print(f"   ! C={s_c} shape={s_sh:g} is at the edge of the grid "
+              f"-- widen it")
+
     sc = best["play_scale"]
     rows = [
         ("coin flip", [0.5] * len(te)),
@@ -565,6 +678,8 @@ if __name__ == "__main__":
          [elo_m[best_km][i] for i in te]),
         (f"Elo, K={best_k} (same results the ratings see)",
          [elo_c[best_k][i] for i in te]),
+        (f"Elo, surface-blended ({s_c}/(n+5)^{s_sh:g}, w {s_w:g})",
+         [elo_s[i] for i in te]),
         (f"{ladder[0][0]}, form_sd={best['tour_sd']:.3f}",
          [price_tour(tour[i], best["tour_sd"]) for i in te]),
         ("  + calibration",
@@ -637,6 +752,32 @@ if __name__ == "__main__":
     print(f"\ncalibration decision: {'ON' if use_cal else 'OFF'}  "
           f"(uncalibrated {ll_uncal:.5f} vs calibrated {ll_cal:.5f})")
 
+    # The margin over each Elo, paired on identical matches and on BOTH
+    # halves (rule 32), its t also clustered by tournament week: matches in
+    # one week are not independent draws.  The train half tuned Elo and the
+    # model's scalars alike, so it is in-sample for both; test is the
+    # number.  All before the residual curves -- `tools/curves.py elo`
+    # scores the shipped price after them, out of sample.
+    def shipped(idxs):
+        ps = [price_player(play[i], sc, dens_w=best["dens_w"]) for i in idxs]
+        return [apply_cal(p, b_play) for p in ps] if use_cal else ps
+    halves = {"test": te, "train": tr}
+    print("\nthe model against each Elo, paired on identical matches "
+          "(before the residual curves)")
+    print(f"   {'':<24} {'half':<6} {'margin':>9} {'t':>7} {'week t':>7}")
+    vs_elo = {}
+    for nm, e in (("plain", elo_c[best_k]), ("surface", elo_s)):
+        for h, ix in halves.items():
+            ep, mp = [e[i] for i in ix], shipped(ix)
+            mu, t = paired_t(ep, mp)
+            wt = clustered_t(ep, mp, [recs[i][0] // 7 for i in ix])
+            vs_elo[nm, h] = (mu, t, wt)
+            lbl = (f"Elo, K={best_k}" if nm == "plain" else
+                   "Elo, surface-blended")
+            print(f"   {lbl:<24} {h:<6} {mu:>+9.5f} {t:>+7.2f} {wt:>+7.2f}")
+    print("   margin: Elo's log loss minus the model's, so t > 0 is the "
+          "model ahead")
+
     keep = {k: _FP[k] for k in _FP if k.endswith("_note")}
     out = dict(keep)
     out.update({
@@ -673,14 +814,36 @@ if __name__ == "__main__":
         "train_years": TRAIN_YEARS, "test_log_loss": ll_final,
         # the two numbers the app's "the model" tab shows beside the headline
         "test_matches": len(te),
-        # Elo learning from the same results as the ratings (the fair
-        # baseline, since 2026-12-10) and from main-tour results alone (what
+        # the first day of the test half (days since 2000-01-01), so a tool
+        # working off the residual cache can score the same half, and the
+        # first season of the records walked (the argument, 2005 by
+        # default), so it can walk the same Elos (tools/curves.py elo)
+        "test_cut_day": cut,
+        "records_from": y0,
+        # Elo learning from the same results as the ratings, one rating per
+        # player (since 2026-12-10), and from main-tour results alone (what
         # every earlier number quoted, with the loser-update bug fixed)
         "elo_log_loss": logloss([elo_c[best_k][i] for i in te]),
         "elo_main_log_loss": logloss([elo_m[best_km][i] for i in te]),
         "elo_k_main": best_km,
-        "elo_margin_t": paired_t([elo_c[best_k][i] for i in te],
-                                 shipped_ps)[1],
+        "elo_margin_t": vs_elo["plain", "test"][1],
+        "elo_margin_t_week": vs_elo["plain", "test"][2],
+        # the surface-blended Elo (elo_surface) on the same results: the
+        # baseline a tennis modeller would pick, and the honest margin
+        # (since 2026-12-12).  K = elo_surface_k / (n + 5)^elo_surface_shape,
+        # elo_surface_blend the weight on the surface rating, all tuned on
+        # train; margin = its test log loss minus the model's, so positive
+        # is the model ahead, with the paired t, the t clustered by
+        # tournament week, and the same on the train half (rule 32)
+        "elo_surface_log_loss": logloss([elo_s[i] for i in te]),
+        "elo_surface_k": s_c,
+        "elo_surface_shape": s_sh,
+        "elo_surface_blend": s_w,
+        "elo_surface_margin": vs_elo["surface", "test"][0],
+        "elo_surface_margin_t": vs_elo["surface", "test"][1],
+        "elo_surface_margin_t_week": vs_elo["surface", "test"][2],
+        "elo_surface_margin_train": vs_elo["surface", "train"][0],
+        "elo_surface_margin_train_t": vs_elo["surface", "train"][1],
         "test_log_loss_uncalibrated": ll_uncal,
         "test_log_loss_calibrated": ll_cal,
         "test_ladder": ladder_out,
@@ -717,3 +880,7 @@ if __name__ == "__main__":
         json.dump(out, fh, indent=2)
     os.replace(path + ".tmp", path)
     print(f"\nwrote {path}  (test log loss {ll_final:.5f})")
+    if "elo_after_curves" in _FP:
+        print("   without elo_after_curves, which measured the old prices: "
+              "`python3 tools/curves.py elo` after `curves.py build` "
+              "writes it again")

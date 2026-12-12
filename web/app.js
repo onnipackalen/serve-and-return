@@ -1092,11 +1092,30 @@ async function loadAbout() {
         <td class="note">${esc(dash(r.note))}</td></tr>`).join('');
 
   const f5 = x => (x === null || x === undefined) ? '—' : Number(x).toFixed(5);
+  const num = x => x !== null && x !== undefined;
+  // the model's margin over a baseline (its log loss minus the model's), which can go either way
+  const ahead = (mg, t, tw) => !num(mg) ? '' :
+    `${mg >= 0 ? 'the model beats it' : 'it beats the model'} by ${Math.abs(mg).toFixed(4)} nats` +
+    (num(t) ? ` (paired t ${Math.abs(t).toFixed(1)}${num(tw) ? `, ${Math.abs(tw).toFixed(1)} clustered by week` : ''})` : '');
+  // the same after the residual curves, applied out of sample (tools/curves.py elo)
+  const ac = h.elo_after_curves || {};
+  const curved = k => ac[k] && num(ac[k].margin) ?
+    `; with the residual curves, the price that ships ${ac[k].margin >= 0 ? 'beats it' : 'trails it'} by ${Math.abs(ac[k].margin).toFixed(4)} nats (t ${Math.abs(ac[k].t).toFixed(1)}, ${Math.abs(ac[k].t_week).toFixed(1)} by week)` : '';
+  // the joined matches the market check leaves out, and why (tools/odds/m4.py)
+  const why = { under_min_pts: k => `with a player under ${fmt.n(k.min_pts ?? 1500)} service points`,
+                walkover: () => 'walkovers', no_stats: () => 'without usable serve stats',
+                no_price: () => 'without a closing price',
+                duplicate_join: () => 'joined by two odds rows, so their own closing price is unknown' };
+  const dropped = k => {
+    const parts = Object.entries(k.dropped || {}).filter(([, c]) => c)
+      .map(([r, c]) => `${fmt.n(c)} ${why[r] ? why[r](k) : esc(r)}`);
+    return num(k.joined) && parts.length ? `; of ${fmt.n(k.joined)} joined, ${fmt.n(k.joined - k.n)} are left out: ${parts.join(', ')}` : '';
+  };
   // price.market_record: each season's gap and, per disagreement bucket,
   // that bucket's share of it -- worked out in Python, printed here
   const market = Object.entries(h.market || {}).sort((a, b) => b[0].localeCompare(a[0])).map(([yr, k]) => `
       <tr><td>${esc(yr)}: model, walk-forward</td><td class="num">${f5(k.model)}</td>
-          <td class="note">log loss on ${fmt.n(k.n)} matches joined to Pinnacle closing odds (${esc(k.note || 'before the residual curves')})</td></tr>
+          <td class="note">log loss on ${fmt.n(k.n)} matches joined to Pinnacle closing odds (${esc(k.note || 'before the residual curves')})${dropped(k)}</td></tr>
       <tr><td>${esc(yr)}: Pinnacle closing, devigged</td><td class="num">${f5(k.closing)}</td>
           <td class="note">the model is ${Math.abs(k.gap).toFixed(3)} nats ${k.gap > 0 ? 'behind' : 'ahead'}; by how far the two differ, the share of that gap: ${
             (k.buckets || []).map(b => `${bucketName(b)} ${b.share === null ? '—' : fmt.pc(b.share)} (n ${fmt.n(b.n)})`).join(', ')}</td></tr>`).join('');
@@ -1123,9 +1142,11 @@ async function loadAbout() {
     <h3>measured</h3>
     <table class="kv">
       <tr><td>model, held-out test</td><td class="num">${f5(h.test_log_loss)}</td>
-          <td class="note">log loss on ${h.test_matches ? fmt.n(h.test_matches) + ' test matches' : 'the test half'}, the shipped path end to end (${h.fitted_on ? esc(h.fitted_on) : 'walk-forward'})</td></tr>
+          <td class="note">log loss on ${h.test_matches ? fmt.n(h.test_matches) + ' test matches' : 'the test half'}, the shipped path before the residual curves and news (${h.fitted_on ? esc(h.fitted_on) : 'walk-forward'})</td></tr>
+      ${h.elo_surface_log_loss ? `<tr><td>Elo, surface-blended${num(h.elo_surface_k) ? ` (K ${h.elo_surface_k}/(n+5)<sup>${h.elo_surface_shape}</sup>, ${Math.round(100 * h.elo_surface_blend)}% surface)` : ''}</td><td class="num">${f5(h.elo_surface_log_loss)}</td>
+          <td class="note">${ahead(h.elo_surface_margin, h.elo_surface_margin_t, h.elo_surface_margin_t_week)}${curved('surface')}; every player has an overall rating and one per surface, learning from the same results the ratings do, and the K schedule and the blend are tuned on the training half — the fair baseline</td></tr>` : ''}
       <tr><td>Elo, same matches${h.elo_k ? ` (K ${h.elo_k})` : ''}</td><td class="num">${f5(h.elo_log_loss)}</td>
-          <td class="note">${h.elo_log_loss && h.test_log_loss ? `the model beats it by ${(h.elo_log_loss - h.test_log_loss).toFixed(4)} nats${h.elo_margin_t ? ` (paired t ${h.elo_margin_t.toFixed(1)})` : ''}` : ''}; Elo learns from the same results the ratings do (main tour, qualifying, Challengers) and its K is tuned on the training half — the fair baseline</td></tr>
+          <td class="note">${h.elo_log_loss && h.test_log_loss ? ahead(h.elo_log_loss - h.test_log_loss, h.elo_margin_t, h.elo_margin_t_week) : ''}${curved('plain')}; one rating per player, blind to surface: Elo learns from the same results the ratings do (main tour, qualifying, Challengers) and its K is tuned on the training half</td></tr>
       ${h.elo_main_log_loss ? `<tr><td>Elo, main-tour results only${h.elo_k_main ? ` (K ${h.elo_k_main})` : ''}</td><td class="num">${f5(h.elo_main_log_loss)}</td>
           <td class="note">the usual published baseline, which never sees a qualifying or Challenger match</td></tr>` : ''}
       ${market || `<tr><td>against the market</td><td class="num">—</td><td class="note">${STATIC ? 'no closing-line check in this copy' : 'run <code>python3 tools/odds/m4.py 2025</code> to score against Pinnacle closing'}</td></tr>`}

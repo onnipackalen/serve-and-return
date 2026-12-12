@@ -452,9 +452,17 @@ def _headline():
     h = {k: fp.get(k) for k in ("test_log_loss", "elo_log_loss", "test_matches",
                                 "scorable_matches", "refit_days", "carry_cap",
                                 "fitted_on", "elo_k", "elo_main_log_loss",
-                                "elo_k_main", "elo_margin_t")}
+                                "elo_k_main", "elo_margin_t", "elo_margin_t_week",
+                                # the surface-blended Elo, the fair baseline
+                                # (backtest.py), and both Elos against the
+                                # price with the curves (tools/curves.py elo)
+                                "elo_surface_log_loss", "elo_surface_k",
+                                "elo_surface_shape", "elo_surface_blend",
+                                "elo_surface_margin", "elo_surface_margin_t",
+                                "elo_surface_margin_t_week", "elo_after_curves")}
     # the closing-line check, with each disagreement bucket's gap and share
-    # of the season's gap worked out by price.market_record, not the page
+    # of the season's gap worked out by price.market_record, not the page;
+    # it passes m4's joined / min_pts / dropped through
     h["market"] = P.market_record(os.path.join(HERE, "data",
                                                "market_check.json"))
     return h

@@ -8,6 +8,8 @@
     python3 tools/curves.py loo              the cost of dropping each shipped curve
     python3 tools/curves.py write            write fitted_curves.json
     python3 tools/curves.py selftest         synthetic check of the paired application
+    python3 tools/curves.py elo              the shipped price, curves and all,
+                                             against backtest's two Elos
 
 Why curves.  Every adjustment in this project so far is a single number
 multiplied by a feature -- style_w, h2h_w, dens_w.  That shape can only ever
@@ -284,8 +286,17 @@ def build_cache(y0=2015, y1=None):
     dens_w = B._FP.get("dens_w", 0.0)
     # Elo on the same records, walk-forward by construction, so its opinion
     # of every match can be held against the point model's (elo_vs_model)
-    elo = B.elo_baseline(recs, k=B._FP.get("elo_k", 16),
-                         supp=B._supplement(recs, None))
+    supp = B._supplement(recs, None)
+    elo = B.elo_baseline(recs, k=B._FP.get("elo_k", 16), supp=supp)
+    # and the surface-blended Elo (backtest.elo_surface) at the constants
+    # backtest.py tuned on its train half, the stronger of the two
+    # baselines: elo_s_p, so an Elo term can be screened against it as well
+    # (review #108).  None until backtest.py has tuned one.
+    fs = B._FP
+    elo_s = (B.elo_blend(B.elo_surface(recs, fs["elo_surface_k"],
+                                       fs["elo_surface_shape"], supp=supp),
+                         fs["elo_surface_blend"])
+             if fs.get("elo_surface_k") is not None else [None] * len(recs))
     rows = []
     blk = {}                       # the block each match was priced from
     for idx, tup in B.walk_forward(recs, book_out=blk,
@@ -305,15 +316,18 @@ def build_cache(y0=2015, y1=None):
         # walk already yields: the band has never been allowed to read the
         # model saying "I am unsure about this one"
         sd = {w_id: tup[3], l_id: tup[4]}
-        for pid, p, actual, e in ((w_id, p_w, 1, elo[idx]),
-                                  (l_id, 1 - p_w, 0, 1 - elo[idx])):
+        es = elo_s[idx]
+        for pid, p, actual, e, e_s in (
+                (w_id, p_w, 1, elo[idx], es),
+                (l_id, 1 - p_w, 0, 1 - elo[idx], None if es is None else 1 - es)):
             f = F.row(feats, m, pid)
             # the player's id, so anything PER-PLAYER can be measured on this
             # cache instead of guessed at from proxies.  confidence.py has a
             # comment apologising for its absence; a per-player slope cannot
             # be estimated without it at all.
             rows.append({"day": day, "p": p, "y": actual, "pid": pid,
-                         "bo": m.best_of, "elo_p": e, "surf": m.surface,
+                         "bo": m.best_of, "elo_p": e, "elo_s_p": e_s,
+                         "surf": m.surface,
                          "den": den.get(pid, 0.0), "form_sd": sd.get(pid),
                          "f": {k: f.get(k) for k in BUCKETS}})
     annotate_traits(rows)
@@ -620,7 +634,14 @@ def antisym(rows, names, folds=4, mode="add", quiet=False,
     it scored, so a caller reports the harness's own numbers rather than
     recomputing them: "half" (the names applied once per match), "fixed"
     (scale -> log loss over every fold's test matches at that fixed scale),
-    "matches" (how many that is) and "pairs" (every match paired).
+    "matches" (how many that is), "pairs" (every match paired) and "q": for
+    every match of match_pairs(rows), in that order, the winner's curved
+    price at the LAST scale of the grid -- the shipped one when called with
+    scales=(0, 2k), as loo, add and elo_after_curves call it -- from the
+    curves fitted on the matches before its fold; None in the first block,
+    which no fold tests.  They are the prices every fold-test number here
+    is scored from, so a caller that pairs them with another price match by
+    match uses this application, not a copy of it (rule 19).
     """
     pairs = match_pairs(rows)
     say = (lambda *_a, **_k: None) if quiet else print
@@ -635,12 +656,23 @@ def antisym(rows, names, folds=4, mode="add", quiet=False,
 
     put = apply_logit if mode == "logit" else apply_curve
 
-    def loss_at(chunk, curves, scale):
-        tot = 0.0
+    def prices_at(chunk, curves, scale):
+        # the winner's price in each match, k*(adj_w - adj_l) applied, a
+        # match-level curve once per match (pair_adj)
+        out = []
         for w, l in chunk:
-            q = put(w["p"], scale * pair_adj(w, l, curves, names, half) / 2.0)
+            out.append(put(w["p"],
+                           scale * pair_adj(w, l, curves, names, half) / 2.0))
+        return out
+
+    def nll(qs):
+        tot = 0.0
+        for q in qs:
             tot -= math.log(max(q, 1e-12))
-        return tot / max(len(chunk), 1)
+        return tot / max(len(qs), 1)
+
+    def loss_at(chunk, curves, scale):
+        return nll(prices_at(chunk, curves, scale))
 
     hdr = "  ".join(f"x{s:g}".rjust(8) for s in scales)
     say(f"    {'fold':>6} {'n':>7}  {hdr}   {'best on train':>14}  {'that scale on test':>18}")
@@ -648,13 +680,18 @@ def antisym(rows, names, folds=4, mode="add", quiet=False,
     seen = 0
     per_fold = [[] for _ in scales]
     sizes = []
+    if detail is not None:
+        detail["q"] = [None] * n
     for i in range(1, folds + 1):
         train, test = pairs[:edges[i]], pairs[edges[i]:edges[i + 1]]
         if not test:
             continue
         curves = {nm: fit_curve([r for pr in train for r in pr], nm)[0]
                   for nm in names}
-        cells = [loss_at(test, curves, s) for s in scales]
+        qs = [prices_at(test, curves, s) for s in scales]
+        cells = [nll(x) for x in qs]
+        if detail is not None:
+            detail["q"][edges[i]:edges[i + 1]] = qs[-1]
         best = min(scales, key=lambda s: loss_at(train, curves, s))
         on_test = loss_at(test, curves, best)
         for si, c in enumerate(cells):
@@ -709,6 +746,18 @@ ADOPTED = ["matches_28d", "home", "age", "form_spw", "resid_prior", "entry"]
 
 OUT = os.path.join(ROOT, "fitted_curves.json")
 TRAITS = os.path.join(ROOT, "data", "player_traits.json")
+
+
+def _shipped_names():
+    """The curves price.py applies: fitted_curves.json's, in its order
+    (ADOPTED when there is no file).  `write <names>` can ship a set other
+    than ADOPTED, and what ships is what the file holds."""
+    try:
+        with open(OUT) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return list(ADOPTED)
+    return list(doc["curves"]) if "curves" in doc else list(ADOPTED)
 
 
 def _shipped_k():
@@ -1106,8 +1155,194 @@ def selftest(n=30000, beta=0.06, seed=2026):
     return 1 if bad else 0
 
 
+def elo_after_curves(rows, names=None, k=None, folds=4):
+    """The margin over each Elo of the price that SHIPS: the walk-forward
+    price WITH the residual curves, on backtest.py's test half.
+
+    backtest.py scores the model against both Elos before the curves; the
+    harness cannot apply them, since they are fitted on its residuals.
+    Here the curves that ship (fitted_curves.json's) are fitted on each
+    rolling fold's earlier matches and applied to the next fold at
+    price.py's magnitude, so every test match has an out-of-sample curved
+    price.  Those prices are antisym's own (detail["q"]), the ones
+    `antisym --logit` scores, so the two cannot apply the curves
+    differently (rule 19).  The Elos are backtest's own, with the
+    constants it tuned on its train half (fitted_params.json), walked over
+    the same records (from records_from, the year backtest.py was given),
+    and joined to the cache match by match.
+
+    Nothing is written unless the matches are backtest's test half: as
+    many as its test_matches, on which both Elos score exactly its
+    elo_log_loss and elo_surface_log_loss.  Otherwise the numbers would sit
+    in the app beside backtest's and describe another set or another Elo.
+
+    Writes the result to fitted_params.json as elo_after_curves.  A new
+    walk can move the prices it measured, and a new cache or new curves
+    the curved prices, so backtest.py, `curves.py build` and `curves.py
+    write` all drop it; the refit chain runs this after them.
+    """
+    import datetime as dt
+    import backtest as B
+    names = names or _shipped_names()
+    k = _shipped_k() if k is None else k
+    fp = B._FP
+    need = ("test_cut_day", "test_matches", "elo_k", "elo_log_loss",
+            "elo_surface_k", "elo_surface_shape", "elo_surface_blend",
+            "elo_surface_log_loss")
+    if any(fp.get(x) is None for x in need):
+        sys.exit("fitted_params.json has no surface Elo or test cut -- run "
+                 "backtest.py first")
+    cut = fp["test_cut_day"]
+
+    # out-of-sample curved prices, fold by fold: antisym's own, at the
+    # shipped scale.  The sum is a guard that they are the prices it scored.
+    pairs = match_pairs(rows)
+    info = {}
+    theirs = antisym(rows, names, folds=folds, mode="logit",
+                     scales=(0.0, 2 * k), quiet=True, detail=info)
+    q = info["q"]
+    tested = [x for x in q if x is not None]
+    mine = -sum(math.log(max(x, 1e-12)) for x in tested) / max(len(tested), 1)
+    if len(q) != len(pairs) or abs(mine - theirs) > 1e-9:
+        sys.exit(f"antisym's per-match prices ({len(q):,} for {len(pairs):,} "
+                 f"matches) score {mine:.8f} on its fold tests and antisym "
+                 f"reports {theirs:.8f}: they are not the prices it scored "
+                 f"(rule 19)")
+
+    # the Elos, as backtest walks them, joined to the cache in order
+    y0 = fp.get("records_from", 2005)
+    recs = B.records(y0, None)
+    supp = B._supplement(recs, None)
+    elos = {"plain": B.elo_baseline(recs, k=fp["elo_k"], supp=supp),
+            "surface": B.elo_blend(
+                B.elo_surface(recs, fp["elo_surface_k"],
+                              fp["elo_surface_shape"], supp=supp),
+                fp["elo_surface_blend"])}
+    pos = collections.defaultdict(list)
+    for i, r in enumerate(recs):
+        pos[r[0], r[1], r[2]].append(i)
+    used = collections.Counter()
+    test, lost = [], 0
+    for j, (w, l) in enumerate(pairs):
+        key = (w["day"], w["pid"], l["pid"])
+        if used[key] >= len(pos.get(key, ())):
+            lost += 1
+            continue
+        i = pos[key][used[key]]
+        used[key] += 1
+        if w["day"] >= cut and q[j] is not None:
+            test.append((i, w["p"], q[j]))
+    early = sum(1 for j, (w, _l) in enumerate(pairs)
+                if q[j] is None and w["day"] >= cut)
+    if lost or early:
+        print(f"    ! {lost:,} cached matches not in the records, {early:,} "
+              f"test matches before the first fold (no curved price)")
+
+    # backtest's test half and backtest's Elos, or nothing is written
+    eps = {nm: [e[i] for i, _p, _q in test] for nm, e in elos.items()}
+    bad = []
+    if len(test) != fp["test_matches"]:
+        bad.append(f"{len(test):,} test matches here, {fp['test_matches']:,} "
+                   f"in backtest's test half (test_matches)")
+    for nm, key in (("plain", "elo_log_loss"),
+                    ("surface", "elo_surface_log_loss")):
+        ll = B.logloss(eps[nm]) if eps[nm] else float("nan")
+        if not abs(ll - fp[key]) <= 1e-12:
+            bad.append(f"the {nm} Elo scores {ll:.12f} on them, backtest "
+                       f"{fp[key]:.12f} ({key})")
+    if bad:
+        sys.exit("elo_after_curves NOT written: these are not backtest's "
+                 "test matches and Elos.\n  " + "\n  ".join(bad) + "\n"
+                 f"  Records from {y0} (records_from); rebuild the cache "
+                 f"(`curves.py build`) after the backtest it is measured "
+                 f"against.")
+
+    p0 = [p for _i, p, _q in test]
+    p1 = [x for _i, _p, x in test]
+    wk = [recs[i][0] // 7 for i, _p, _q in test]
+    half = len(test) // 2
+    gain, gain_t = B.paired_t(p0, p1)
+    print(f"    the shipped price against each Elo on backtest's test half "
+          f"(day {cut}+): {len(test):,} matches, as many as backtest scored, "
+          f"on which both Elos score its log losses")
+    print(f"    model {B.logloss(p0):.5f} before the curves, "
+          f"{B.logloss(p1):.5f} with them out of sample ({-gain:+.5f}, "
+          f"t {gain_t:+.2f})")
+    print(f"\n    {'':<22} {'log loss':>9}  {'before':>8} {'t':>6}  "
+          f"{'AFTER':>8} {'t':>6} {'week t':>7}")
+    out = {"test_matches": len(test), "model_log_loss": B.logloss(p0),
+           "model_curves_log_loss": B.logloss(p1), "curves": names, "k": k}
+    for nm, ep in eps.items():
+        mb, tb = B.paired_t(ep, p0)
+        ma, ta = B.paired_t(ep, p1)
+        wt = B.clustered_t(ep, p1, wk)
+        # both halves, before and after the curves (rules 32, 33)
+        halves = []
+        for s in (slice(None, half), slice(half, None)):
+            hb = B.paired_t(ep[s], p0[s])
+            ha = B.paired_t(ep[s], p1[s])
+            halves.append({"n": len(ep[s]), "margin_before": hb[0],
+                           "t_before": hb[1], "margin": ha[0], "t": ha[1]})
+        out[nm] = {"log_loss": B.logloss(ep), "margin_before": mb,
+                   "t_before": tb, "margin": ma, "t": ta, "t_week": wt,
+                   "halves": halves}
+        lbl = (f"Elo, K={fp['elo_k']}" if nm == "plain" else
+               "Elo, surface-blended")
+        print(f"    {lbl:<22} {B.logloss(ep):>9.5f}  {mb:>+8.5f} {tb:>+6.2f}  "
+              f"{ma:>+8.5f} {ta:>+6.2f} {wt:>+7.2f}")
+        for nm_h, hh in zip(("earlier", "later"), halves):
+            print(f"      {nm_h + ' half':<20} {hh['n']:>9,}  "
+                  f"{hh['margin_before']:>+8.5f} {hh['t_before']:>+6.2f}  "
+                  f"{hh['margin']:>+8.5f} {hh['t']:>+6.2f}")
+    print("\n    margin: Elo's log loss minus the price's, so t > 0 is the "
+          "model ahead; AFTER is with the curves; the halves are the test "
+          "half's earlier and later matches (n in the log-loss column)")
+    out["computed"] = dt.date.today().isoformat()
+    out["note"] = ("The price that ships (walk-forward model plus the "
+                   "residual curves, fitted on earlier rolling folds and "
+                   "applied out of sample at price.py's magnitude) against "
+                   "each Elo on backtest's test half; margin = Elo's log "
+                   "loss minus the price's, t paired, t_week clustered by "
+                   "tournament week, halves = the test half's earlier and "
+                   "later matches, before and after the curves. Written by "
+                   "`tools/curves.py elo` only when its matches and Elos "
+                   "are backtest's; backtest.py, `curves.py build` and "
+                   "`curves.py write` drop it, since each can move what it "
+                   "measured.")
+    path = os.path.join(ROOT, "fitted_params.json")
+    with open(path) as fh:
+        cur = json.load(fh)
+    cur["elo_after_curves"] = out
+    with open(path, "w") as fh:
+        json.dump(cur, fh, indent=2)
+    print(f"    wrote elo_after_curves to {path}")
+    return out
+
+
+def drop_elo_after_curves(why):
+    """Take elo_after_curves out of fitted_params.json: it measured prices
+    that `why` has just changed.  Called by the `build` and `write`
+    commands, never inside build_cache or write, so a scratch cache or a
+    curve file written elsewhere leaves the shipped numbers alone."""
+    path = os.path.join(ROOT, "fitted_params.json")
+    try:
+        with open(path) as fh:
+            cur = json.load(fh)
+    except (OSError, ValueError):
+        return
+    if cur.pop("elo_after_curves", None) is None:
+        return
+    with open(path, "w") as fh:
+        json.dump(cur, fh, indent=2)
+    print(f"  dropped elo_after_curves from {path}: {why}.  "
+          f"`python3 tools/curves.py elo` measures it again.")
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "fit"
+    if cmd == "elo":
+        elo_after_curves(load_cache())
+        return 0
     if cmd == "loo":
         args = sys.argv[2:]
         k = None
@@ -1138,6 +1373,7 @@ def main():
                 k = float(a[4:])
         names = [a for a in args if not a.startswith("-")] or None
         write(load_cache(), names, k=k)
+        drop_elo_after_curves("the curves it applied were rewritten")
         return 0
     if cmd == "antisym":
         rows = load_cache()
@@ -1158,6 +1394,7 @@ def main():
         return 0
     if cmd == "build":
         build_cache()
+        drop_elo_after_curves("the residual cache it measured was rebuilt")
         return 0
     if cmd == "selftest":
         return selftest()

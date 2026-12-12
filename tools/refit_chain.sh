@@ -125,6 +125,12 @@ for y in 2025 2024; do
     skip "m4 $y" "$ODDS/$y.xlsx is missing (private, git-ignored)"
   fi
 done
+# the shipped price, curves applied out of sample, against backtest's two
+# Elos: adds elo_after_curves to fitted_params.json (backtest, curves
+# build and curves write drop it).  Nothing reads it, so it runs last: if
+# it refuses (not backtest's matches or Elos), every refitted file is
+# already written, though the chain still ends FAILED on it
+step "curves elo"     python3 tools/curves.py elo
 # always, even after a failure: the log must say what state was left
 echo "== gates"
 python3 tennis.py gates
