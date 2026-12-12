@@ -55,7 +55,7 @@ def build(years=None):
     # for 2025), and nothing before that is needed.
     print("pricing walk-forward (slow) ...", flush=True)
     recs = B.records(B.history_from(lo - 1), hi)
-    scale = B._FP.get("form_scale", 0.85)
+    scale = None              # each format's shipped form_scale (price.format_scale)
     dens_w = B._FP.get("dens_w", 0.0)
     model_p, den_at = {}, {}
     blk = {}

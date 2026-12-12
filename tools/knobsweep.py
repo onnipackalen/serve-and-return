@@ -9,15 +9,21 @@
     TENNIS_PRIOR_MODE=own python3 tools/knobsweep.py run prior_weight 100 300 600
     TENNIS_PRIOR_MODE=age python3 tools/knobsweep.py run prior_age 1,0 0.5,0 0,0
     TENNIS_MIN_PTS=300 python3 tools/knobsweep.py run prior_evidence 150 500 1500
+    TENNIS_MIN_PTS=0 python3 tools/knobsweep.py run unrated_dc 0 0.02 0.05
     python3 tools/knobsweep.py compare surface_hl
+
+unrated_dc (price.UNRATED_DC, an unrated player at a Davis Cup tie) moves
+only matches below the headline's MIN_PTS 1500, so its walks must run with
+TENNIS_MIN_PTS=0: at 1500 every value scores identically (rule 31).
 
 Each value is a full walk-forward in its own subprocess (the constants are
 module-level, read once at import, so a process per value is the honest
 way to vary them), run several at a time, cached as a pickle.  `compare`
 scores every cached value on the intersection of what they all price,
-fits form_scale on the train half per value, and pairs each against the
-shipped value with a per-match t (rule 1).  About ninety seconds a value
-at the 91-day cadence, six or seven minutes at the shipped 7.
+fits form_scale on the train half per value (per format, as it ships:
+backtest.fit_scales), and pairs each against the shipped value with a
+per-match t (rule 1).  About ninety seconds a value at the 91-day
+cadence, six or seven minutes at the shipped 7.
 
 `compare` reports BOTH halves, always.  A wide sweep read off one half is
 a wide sweep of chances to be lucky: prior_age was fourteen values, and
@@ -37,11 +43,11 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 OUT = os.path.join(HERE, "_knobsweep")
-SCALES = (0.3, 0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2)
 def _shipped():
     """knob -> (environment variable, the value that SHIPS right now), read
     from the modules so an adopted value is the baseline of the next sweep."""
     import backtest as B
+    import price as P
     import ratings as R
     import weights as W
     return {
@@ -54,6 +60,8 @@ def _shipped():
         "prior_weight": ("TENNIS_PRIOR_WEIGHT", f"{W.PRIOR_WEIGHT:g}"),
         "prior_age": ("TENNIS_PRIOR_AGE", ",".join(f"{x:g}" for x in W.PRIOR_AGE)),
         "prior_evidence": ("TENNIS_PRIOR_EVIDENCE", f"{W.PRIOR_EVIDENCE:g}"),
+        # backtest.py carries it through without fitting it (review #50)
+        "unrated_dc": ("TENNIS_UNRATED_DC", f"{P.UNRATED_DC:g}"),
     }
 
 
@@ -118,12 +126,9 @@ def compare(knob):
         return [B.price_player(preds[i], sc, dens_w=dens_w) for i in idxs]
 
     def scored(preds):
-        """form_scale fitted on TRAIN, then both halves priced with it."""
-        best, bs = 1e9, None
-        for sc in SCALES:
-            ll = B.logloss(priced(preds, tr, sc))
-            if ll < best:
-                best, bs = ll, sc
+        """form_scale fitted on TRAIN per format, then both halves priced
+        with it."""
+        bs = B.fit_scales(preds, tr, dens_w=dens_w)
         return priced(preds, tr, bs), priced(preds, te, bs), bs
 
     base_tr, base_te, _ = scored(store[shipped])
@@ -134,7 +139,7 @@ def compare(knob):
         except ValueError:
             return v
 
-    print(f"  {'value':>12} {'scale':>6} {'test ll':>9} {'vs shipped':>11} "
+    print(f"  {'value':>12} {'scale':>9} {'test ll':>9} {'vs shipped':>11} "
           f"{'paired t':>9} {'on train':>10} {'t':>7} {'alone':>9}")
     for v in sorted(store, key=key):
         ps_tr, ps_te, sc = scored(store[v])
@@ -143,7 +148,9 @@ def compare(knob):
         # a value read off the test half alone is the thing to catch (rule 32)
         tag = ("  <- shipped" if v == shipped else
                "  TEST ONLY -- flag" if (-mu < 0 <= -mu_tr) else "")
-        print(f"  {v:>12} {sc:>6.2f} {B.logloss(ps_te):>9.5f} {-mu:>+11.5f} "
+        print(f"  {v:>12} {sc[3]:>4.2f}/{sc.get(5, sc[3]):<4.2f} "
+              f"{B.logloss(ps_te):>9.5f} "
+              f"{-mu:>+11.5f} "
               f"{t:>+9.2f} {-mu_tr:>+10.5f} {t_tr:>+7.2f} "
               f"{len(store[v]):>9,}{tag}")
     print("\n  vs shipped: change in log loss; negative is better, t > 0 means better."

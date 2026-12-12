@@ -34,7 +34,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from backtest import records, walk_forward, price_player, logloss   # noqa: E402
+from backtest import (records, walk_forward, price_player,          # noqa: E402
+                      fit_scales)
 from load import qc_records                                        # noqa: E402
 
 OUT = os.path.join(HERE, "_qcsweep")
@@ -63,17 +64,14 @@ def paired(recs, store, base_key):
     print(f"\ncommon {len(common):,}   train {len(tr):,} / test {len(te):,}\n")
 
     def scored(preds):
-        best, bs = 1e9, None
-        for sc in SCALES:
-            ll = logloss([price_player(preds[i], sc) for i in tr])
-            if ll < best:
-                best, bs = ll, sc
+        # form_scale on TRAIN only, per format, as backtest.py fits it
+        bs = fit_scales(preds, tr, grid=SCALES)
         return [price_player(preds[i], bs) for i in te], bs
 
     base_ps, _ = scored(store[base_key])
     base = [-math.log(max(p, 1e-12)) for p in base_ps]
 
-    print(f"  {'config':>16} {'scale':>6} {'test ll':>9} {'vs base':>9} "
+    print(f"  {'config':>16} {'scale':>9} {'test ll':>9} {'vs base':>9} "
           f"{'paired t':>9}")
     for kk in sorted(store, key=lambda x: (x is not None, x)):
         ps, sc = scored(store[kk])
@@ -85,7 +83,8 @@ def paired(recs, store, base_key):
         t = mu / (sd / math.sqrt(n)) if sd else 0.0
         lbl = "no supplement" if kk is None else f"k={kk}"
         tag = "  <- baseline" if kk == base_key else ""
-        print(f"  {lbl:>16} {sc:>6.2f} {sum(loss)/n:>9.5f} {-mu:>+9.5f} "
+        print(f"  {lbl:>16} {sc[3]:>4.2f}/{sc.get(5, sc[3]):<4.2f} "
+              f"{sum(loss)/n:>9.5f} {-mu:>+9.5f} "
               f"{t:>+9.2f}{tag}")
 
 

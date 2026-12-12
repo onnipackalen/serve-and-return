@@ -441,7 +441,7 @@ def build_cache(y0=2015, y1=None):
     # rows are the same matches as before.
     print("pricing walk-forward (slow, cached afterwards) ...", flush=True)
     recs = B.records(B.history_from(y0), y1)
-    scale = B._FP.get("form_scale", 0.85)
+    scale = None              # each format's shipped form_scale (price.format_scale)
     dens_w = B._FP.get("dens_w", 0.0)
     # Elo on the same records, walk-forward by construction, so its opinion
     # of every match can be held against the point model's (elo_vs_model)
@@ -501,8 +501,10 @@ def build_cache(y0=2015, y1=None):
           f"surface carry-over {'on' if B.CARRY else 'off'},")
     print(f"  qual/Challenger supplement "
           f"{'on' if B._FP.get('qc_supplement', True) else 'off'}, "
-          f"form_scale {scale:g}, dens_w {dens_w:g}; every refit and the Elo")
-    print(f"  see records from {B.history_from(y0)}, "
+          f"form_scale {B.P.format_scale(3):g} (best of five "
+          f"{B.P.format_scale(5):g} between two players with their own "
+          f"form sd), dens_w {dens_w:g};")
+    print(f"  every refit and the Elo see records from {B.history_from(y0)}, "
           f"as weights.build would, and pricing starts in {y0}.")
     print("  NOT modelled: player news (no historical archive exists) and")
     print("  the curves themselves, which are what this cache fits.")

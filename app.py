@@ -267,6 +267,9 @@ class State:
         both sides.  It is not a new quantity, it is the model evaluated at a
         fixed reference.  (Until 2026-12-12 this was a second formula that
         skipped form_scale; ranks moved two places on average, #34/#74.)
+        The opponent has no form estimate of his own, so the scale is
+        best of three's default (price.format_scale), and the tour-wide
+        volatility is the one derived per refit (weights.json tour_form_sd).
         """
         b = self.book
         ta = P.TOUR_AVG
@@ -424,6 +427,11 @@ def api_meta(_q):
                         P._FP.get("calibration_b")),
         "calibration_measured": P._FP.get("calibration_b_measured"),
         "form_scale": P._FP.get("form_scale"),
+        # best of five's own, between two players with their own estimate
+        # (price.format_scale), and where a Davis Cup tie puts a player
+        # with no rating at all (price.unrated_level)
+        "form_scale_bo5": P._FP.get("form_scale_bo5"),
+        "unrated_dc": P.UNRATED_DC,
         "dens_w": P._FP.get("dens_w"),
         "curves": sorted(P._FC.get("curves", {})),
         # what the page's sentences about the curves quote (the qualifier
@@ -681,7 +689,7 @@ def api_price(q, log=False):
     ev, base, ev_why = li["ev"], li["base"], li["ev_why"]
     nws, ndet = li["nws"], li["ndet"]
     r = P.price(base, a_id, b_id, surface, best_of, dens=dens, curve_adj=cadj,
-                ev=ev, nws=nws)
+                ev=ev, nws=nws, unrated=P.unrated_level(tournament))
 
     # the canonical rendering, produced by the same function the CLI calls --
     # if the panels above it ever drift, this is where you see it
@@ -828,8 +836,11 @@ def api_sim(q):
     a, b = _cand(a_id), _cand(b_id)
     li = _live(book, a_id, b_id, tournament, rnd, surface=surface,
                curves=False)
-    r = P.price(li["base"], a_id, b_id, surface, best_of, dens=dens,
-                ev=li["ev"], nws=li["nws"])
+    # the call's own ratings, in-event shift and news (live_inputs), and the
+    # event's unrated level as the Price tab prices it: one rubber at a Davis
+    # Cup tie, one pair of serve probabilities on both tabs (simulate.inputs)
+    r = S.inputs(li["base"], a_id, b_id, surface, best_of, dens=dens,
+                 event=tournament, ev=li["ev"], nws=li["nws"])
     fa, fb = r["form"]
     s = S.simulate(r["pa_serve"], r["pb_serve"], best_of, n, form=(fa, fb))
 

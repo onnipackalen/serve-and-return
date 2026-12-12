@@ -125,7 +125,8 @@ def main():
             continue
         m, realised = min(near, key=lambda x:
                           abs(to_day(x[0].tourney_date) - day))
-        pr = P.price(book, pa["id"], pb["id"], m.surface, m.best_of or 3)
+        pr = P.price(book, pa["id"], pb["id"], m.surface, m.best_of or 3,
+                     unrated=P.unrated_level(m.tname))
         fa, fb = pr["form"]
         model_over = FG.p_over_form(pr["pa_serve"], pr["pb_serve"], r["line"],
                                     m.best_of or 3, fa, fb)

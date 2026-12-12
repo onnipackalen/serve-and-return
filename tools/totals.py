@@ -54,7 +54,6 @@ def main():
 
     print("pricing walk-forward (slow) ...", flush=True)
     recs = B.records(y0 - 3, y1)
-    scale = B._FP.get("form_scale", 0.85)
     rows = []
     for idx, tup in B.walk_forward(recs, player_mode=True):
         key = (recs[idx][0], recs[idx][1], recs[idx][2])

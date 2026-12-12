@@ -37,7 +37,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from backtest import records, walk_forward, price_player, logloss   # noqa: E402
+from backtest import (records, walk_forward, price_player,          # noqa: E402
+                      fit_scales)
 from load import BIRTHDAYS                                          # noqa: E402
 
 # knots, in years.  Fixed rather than fitted: three free numbers on 29,000
@@ -99,17 +100,14 @@ def paired(recs, store, base_key):
     print(f"\ncommon {len(common):,}   train {len(tr):,} / test {len(te):,}\n")
 
     def scored(preds):
-        best, bs = 1e9, None
-        for sc in SCALES:                          # form_scale on TRAIN only
-            ll = logloss([price_player(preds[i], sc) for i in tr])
-            if ll < best:
-                best, bs = ll, sc
+        # form_scale on TRAIN only, per format, as backtest.py fits it
+        bs = fit_scales(preds, tr, grid=SCALES)
         return [price_player(preds[i], bs) for i in te], bs
 
     base_ps, _bs = scored(store[base_key])
     base_loss = [-math.log(max(p, 1e-12)) for p in base_ps]
 
-    print(f"  {'m_young':>8} {'m_old':>6} {'scale':>6} {'test ll':>9} "
+    print(f"  {'m_young':>8} {'m_old':>6} {'scale':>9} {'test ll':>9} "
           f"{'vs base':>9} {'paired t':>9}")
     out = {}
     for k in sorted(store):
@@ -122,7 +120,8 @@ def paired(recs, store, base_key):
         t = mu / (sd / math.sqrt(n)) if sd else 0.0
         ll = sum(loss) / n
         tag = "  <- baseline" if k == base_key else ""
-        print(f"  {k[0]:>8.2f} {k[1]:>6.2f} {sc:>6.2f} {ll:>9.5f} "
+        print(f"  {k[0]:>8.2f} {k[1]:>6.2f} "
+              f"{sc[3]:>4.2f}/{sc.get(5, sc[3]):<4.2f} {ll:>9.5f} "
               f"{-mu:>+9.5f} {t:>+9.2f}{tag}")
         out[k] = (ll, -mu, t)
     return out

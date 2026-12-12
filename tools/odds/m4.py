@@ -144,7 +144,7 @@ def main():
     print(f"pricing walk-forward from {year - 1}, records from {y0} "
           f"(this is the slow part) ...", flush=True)
     recs = B.records(y0, year + 1)
-    scale = B._FP.get("form_scale", 0.85)
+    scale = None              # each format's shipped form_scale (price.format_scale)
     dens_w = B._FP.get("dens_w", 0.0)
     model_p = {}
     for idx, tup in B.walk_forward(recs, player_mode=True,

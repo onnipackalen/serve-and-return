@@ -17,8 +17,8 @@ priced through price.serve_probs exactly as the CLI prices, all on
 identical matches (rule 1).  A config's in-event update banks against its
 own path's pre-event price, not the shipped one's (backtest.walk_forward;
 until 2026-12-12 one bank served every row).  form_scale is fitted on the
-train half per config; the test half is scored paired against the first
-config.
+train half per config (per format, as it ships: backtest.fit_scales); the
+test half is scored paired against the first config.
 """
 
 import json
@@ -33,7 +33,6 @@ sys.path.insert(0, ROOT)
 
 import backtest as B                                              # noqa: E402
 
-SCALES = (0.3, 0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2)
 OUT = os.path.join(HERE, "_pathsweep")
 
 
@@ -49,16 +48,11 @@ def paired(recs, store, labels):
           f"train {len(tr):,} / test {len(te):,}\n")
 
     def scored(preds):
-        best, bs = 1e9, None
-        for sc in SCALES:
-            ll = B.logloss([B.price_player(preds[i], sc, dens_w=dens_w)
-                            for i in tr])
-            if ll < best:
-                best, bs = ll, sc
+        bs = B.fit_scales(preds, tr, dens_w=dens_w)
         return [B.price_player(preds[i], bs, dens_w=dens_w) for i in te], bs
 
     base_ps, _ = scored(store[0])
-    print(f"  {'config':<32} {'scale':>6} {'test ll':>9} "
+    print(f"  {'config':<32} {'scale':>9} {'test ll':>9} "
           f"{'vs first':>9} {'paired t':>9}")
     out = []
     for lbl, preds in zip(labels, store):
@@ -66,7 +60,8 @@ def paired(recs, store, labels):
         mu, t = B.paired_t(base_ps, ps)          # >0: this config is better
         ll = B.logloss(ps)
         tag = "  <- baseline" if preds is store[0] else ""
-        print(f"  {lbl:<32} {sc:>6.2f} {ll:>9.5f} {-mu:>+9.5f} {t:>+9.2f}{tag}")
+        print(f"  {lbl:<32} {sc[3]:>4.2f}/{sc[5]:<4.2f} {ll:>9.5f} {-mu:>+9.5f} "
+              f"{t:>+9.2f}{tag}")
         out.append({"config": lbl, "scale": sc, "test_log_loss": ll,
                     "vs_first": -mu, "paired_t": t, "n_test": len(te)})
     print("\n  vs first: change in log loss against the baseline row; "

@@ -86,7 +86,19 @@ PRIOR_AGE = tuple(float(x) for x in
 PRIOR_EVIDENCE = float(os.environ.get("TENNIS_PRIOR_EVIDENCE")
                        or _FP.get("prior_evidence", 0))
 YEARS = _FP.get("train_years", 5)
-TOUR_FORM_SD = 0.035        # fitted tour-wide in backtest.py
+# The tour-wide form sd: what each player's own excess-variance estimate
+# shrinks toward, and what a player with no estimate is priced at.  It is in
+# the same PRE-scale units as every player's own form_sd -- form_scale
+# multiplies both.  derive_form_sd derives it on every refit as the square
+# root of the players' mean excess variance (the fit's own tour-wide value)
+# and weights.json carries it, so the walk-forward and the live price read
+# one number.  This constant is only the fallback for a fit with no player
+# to measure.  It was 0.035, hand-set and labelled "fitted tour-wide in
+# backtest.py": that is fitted_params form_sd, the TOUR-WIDE RUNG's sd,
+# which is post-scale (the rung applies no form_scale), so the shrinkage
+# target sat about a third below the derived 0.052-0.056 and was scaled
+# again by form_scale (review #48).
+TOUR_FORM_SD = 0.05
 FORM_PRIOR_MATCHES = 25     # matches before a player's own spread outweighs it
 MIN_MATCHES = 8
 CONTRAST_PW = 20            # near-unshrunk, for the surface contrast only
@@ -157,7 +169,7 @@ def stage_records(recs):
 # ------------------------------------------------------- FORM (overdispersion)
 
 def derive_form_sd(matches, serve, ret, asof, half_life=HALF_LIFE,
-                   tour_sd=TOUR_FORM_SD, tour_avg=TOUR_AVG):
+                   tour_sd=None, tour_avg=TOUR_AVG):
     """Per-player match-day volatility, from excess variance.
 
     Residuals are taken against the OPPONENT-ADJUSTED expectation, not the
@@ -171,6 +183,12 @@ def derive_form_sd(matches, serve, ret, asof, half_life=HALF_LIFE,
 
     If ability were fixed, Var(residual) would be exactly binomial,
     p(1-p)/n.  Anything above that is real.
+
+    Each player's excess variance is shrunk toward the tour's, worth
+    FORM_PRIOR_MATCHES matches.  `tour_sd` None (what ships) derives the
+    tour's from this same fit: the square root of the measured players'
+    mean excess variance, so the prior is in the units of what it shrinks.
+    Returns (per-player dict, tour_sd).
     """
     rbar = 1 - tour_avg
     obs = defaultdict(list)
@@ -186,7 +204,7 @@ def derive_form_sd(matches, serve, ret, asof, half_life=HALF_LIFE,
         add(a_, b_, awn, asv, w)
         add(b_, a_, bwn, bsv, w)
 
-    out = {}
+    est = {}
     for p, rows in obs.items():
         if len(rows) < MIN_MATCHES:
             continue
@@ -194,13 +212,17 @@ def derive_form_sd(matches, serve, ret, asof, half_life=HALF_LIFE,
         mu = sum(w * r for w, r, _, _ in rows) / sw          # centre per player
         var_obs = sum(w * (r - mu) ** 2 for w, r, _, _ in rows) / sw
         var_bin = sum(w * e * (1 - e) / n for w, _, e, n in rows) / sw
-        excess = max(0.0, var_obs - var_bin)
-        m = len(rows)
+        est[p] = (max(0.0, var_obs - var_bin), len(rows), mu)
+    if tour_sd is None:
+        tour_sd = (math.sqrt(sum(x for x, _, _ in est.values()) / len(est))
+                   if est else TOUR_FORM_SD)
+    out = {}
+    for p, (excess, m, mu) in est.items():
         var = (m * excess + FORM_PRIOR_MATCHES * tour_sd ** 2) / \
               (m + FORM_PRIOR_MATCHES)
         out[p] = {"form_sd": math.sqrt(var), "raw_sd": math.sqrt(excess),
                   "matches": m, "bias": mu}
-    return out
+    return out, tour_sd
 
 
 # ------------------------------------------- SURFACE (empirical Bayes weight)
@@ -496,16 +518,21 @@ def derive(recs, asof_day, supp=(), half_life=None, prior_weight=None,
     # scored WORSE than tour-wide (0.62565 vs 0.62273) -- an artefact of
     # starving a variance estimate, not a real regression.  form_scale was
     # fitted against THIS derivation, so this is the one that must ship.
-    form = derive_form_sd(long7, s, r_, asof_day, SURFACE_HALF_LIFE)
+    # The tour-wide value comes out of the same fit (review #48) and is
+    # stored with it: Book.form_sd's fallback and the shrinkage target are
+    # then one number, per refit, in the walk-forward and live alike.
+    form, tour_form_sd = derive_form_sd(long7, s, r_, asof_day,
+                                        SURFACE_HALF_LIFE)
 
     if verbose:
-        print(f"derived form_sd for {len(form):,} players, "
+        print(f"derived form_sd for {len(form):,} players "
+              f"(tour-wide {tour_form_sd:.4f}), "
               f"surface weights for {len(surfw):,}"
               + ("" if all(conv) else
                  f"   ! {conv.count(False)} of {len(conv)} fits did NOT "
                  "converge"))
     return {"asof": asof_day, "form": form, "surface": surfw,
-            "tau": tau, "tour_form_sd": TOUR_FORM_SD,
+            "tau": tau, "tour_form_sd": tour_form_sd,
             "half_life": half_life, "prior_weight": prior_weight,
             "prior_mode": PRIOR_MODE, "prior_age": list(PRIOR_AGE),
             "years": years, "long_years": long_years,

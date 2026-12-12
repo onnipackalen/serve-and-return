@@ -27,12 +27,29 @@ import price as P
 import tennis_sim as TS
 
 
+def inputs(book, a_id, b_id, surface=None, best_of=3, dens=0.0, event=None,
+           ev=None, nws=None):
+    """price.price for this match: the serve probabilities and form sds the
+    simulator plays out (report, and the app's Totals tab).  `event` is the
+    tournament: at a Davis Cup tie a player with no rating sits at
+    price.unrated_level, as he does on the Price tab (price.report,
+    app.api_price), so the two tabs play one rubber from the same serve
+    probabilities.  backtest.py --gate checks it.  `book`, `ev` and `nws`
+    are price.live_inputs' base, in-event shift and news, as the call
+    prices from them."""
+    return P.price(book, a_id, b_id, surface, best_of, dens=dens, ev=ev,
+                   nws=nws, unrated=P.unrated_level(event))
+
+
+_priced = inputs        # report() takes an argument of the same name
+
+
 def simulate(pa, pb, best_of=3, n=20000, form=(0.0, 0.0), seed=0):
     """Play the match n times from two serve probabilities.
 
-    pa/pb come from price.price(), so every adjustment the pricing path
-    makes -- surface, opponent, air density -- is already inside them and
-    cannot drift between the two code paths.
+    pa/pb come from price.price() (inputs), so every adjustment the pricing
+    path makes -- surface, opponent, air density, the event's unrated level
+    -- is already inside them and cannot drift between the two code paths.
     """
     rng = random.Random(seed)
     wins = 0
@@ -85,7 +102,8 @@ def report(book, a, b, surface=None, best_of=3, n=20000, dens=0.0,
     Priced from the same inputs as the call (price.live_inputs): the
     ratings from before a running event plus its matches so far, the round,
     and the news -- everything but the residual curves, which are a
-    match-level shift the simulator cannot use.  `inputs` is live_inputs'
+    match-level shift the simulator cannot use -- and, at a Davis Cup tie,
+    the unrated level (the module's inputs()).  `inputs` is live_inputs'
     answer when the caller already has it (app.api_sim).
     """
     p_ = lambda s="": print(s, file=out)
@@ -102,8 +120,8 @@ def report(book, a, b, surface=None, best_of=3, n=20000, dens=0.0,
                f"{str(e).split()[-1]!r}  if that is stale.")
             return None
     base, ev, nws = inputs["base"], inputs["ev"], inputs["nws"]
-    r = P.price(base, a["id"], b["id"], surface, best_of, dens=dens, ev=ev,
-                nws=nws)
+    r = _priced(base, a["id"], b["id"], surface, best_of, dens=dens,
+                event=tournament, ev=ev, nws=nws)
     fa, fb = r["form"]
 
     s = simulate(r["pa_serve"], r["pb_serve"], best_of, n, form=(fa, fb),
@@ -196,9 +214,10 @@ def main():
     ap.add_argument("--date", help="YYYY-MM-DD; uses only earlier matches")
     ap.add_argument("--at", metavar="TOURNAMENT",
                     help="the event: its venue's cached weather (air "
-                         "density), and while it is running, the ratings "
-                         "from before it plus its matches so far, as "
-                         "`price --at` uses")
+                         "density), while it is running the ratings from "
+                         "before it plus its matches so far, as `price --at` "
+                         "uses, and at a Davis Cup tie an unrated player "
+                         "below the pool centre, as by `price`")
     ap.add_argument("--round", type=P.round_arg, metavar="ROUND",
                     help="the round being simulated, with --at, as `price "
                          "--round` takes it: " + P.ROUND_HELP)

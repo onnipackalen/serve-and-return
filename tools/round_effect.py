@@ -72,7 +72,7 @@ def main():
 
     print("pricing walk-forward (slow) ...", flush=True)
     recs = B.records(y0 - 3, y1)
-    scale = B._FP.get("form_scale", 0.85)
+    scale = None              # each format's shipped form_scale (price.format_scale)
     dens_w = B._FP.get("dens_w", 0.0)
     rows = []
     for idx, tup in B.walk_forward(recs, player_mode=True):

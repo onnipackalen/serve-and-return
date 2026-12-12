@@ -86,7 +86,7 @@ STAGES = _FP.get("three_stage_serve", True)
 CARRY = _FP.get("surface_carry", True)
 
 # the harness's extra columns on the shared record tuple (weights.R_*)
-R_DENS, R_TID, R_RND = 15, 16, 17
+R_DENS, R_TID, R_RND, R_TNAME = 15, 16, 17, 18
 
 
 def history_from(y0):
@@ -101,8 +101,9 @@ def history_from(y0):
 
 
 def records(y0, y1):
-    """The shared record tuple plus density, event id and round, ordered
-    by day, then event, then ROUND.
+    """The shared record tuple plus density, event id, round and event
+    name, ordered by day, then event, then ROUND.  The name is what the
+    live price keys on too (price.unrated_level: is this a Davis Cup tie).
 
     Round order matters.  The archive lists some seasons' matches
     alphabetically by round -- F, QF, R128, R16 ... -- and the in-event
@@ -120,7 +121,7 @@ def records(y0, y1):
         # to an indoor match is pure noise injection.
         c = conditions(m.tname, m.tourney_date)
         dens = 0.0 if (c is None or c["indoor"]) else c["density_index"]
-        out.append(r + (dens, m.tid, m.rnd))
+        out.append(r + (dens, m.tid, m.rnd, m.tname))
     # the order matches are played in (a bronze match after the semis:
     # features.SEQ_ORDER)
     out.sort(key=lambda r: (r[0], r[R_TID], SEQ_ORDER.get(r[R_RND], 9)))
@@ -296,20 +297,102 @@ def gate(tol=1e-9):
                 h["stages"].get(st, {}).get(q, {}))
     cmp("form_sd", {p: v["form_sd"] for p, v in w["form"].items()},
         {p: v["form_sd"] for p, v in h["form"].items()})
+    cmp("tour_form_sd", {"tour": w["tour_form_sd"]},
+        {"tour": h["tour_form_sd"]})
     flat = lambda s: {f"{p}/{sf}/{q}": e[q] for p, d in s.items()
                       for sf, e in d.items() for q in ("serve", "ret")}
     cmp("surface ratings", flat(w["surface"]), flat(h["surface"]))
+    bad += _price_paths(w)
     print("  harness derivation == shipped weights.json: "
           + ("PASS" if not bad else f"FAIL ({bad})"))
     return 1 if bad else 0
 
 
-def config(surface=True, stages=None, event_w=None, carry=None):
+def _price_paths(w, tol=1e-12):
+    """Rule 19 on the price path, on the shipped weights.  price.price (the
+    CLI, the app's Price tab) and price_player on the walk's own tuple must
+    give one number -- two established players, an established player
+    against one with no form estimate of his own (format_scale keeps
+    form_scale for that match), and a player with no rating at a Davis Cup
+    tie (unrated_level) -- in both formats.  And simulate.inputs, the Totals
+    tab's start, must price that Davis Cup rubber from the Price tab's serve
+    probabilities, which the unrated level must actually move."""
+    import simulate as S
+    book = P.Book(weights=w)
+    den = book.overall["den"]
+    by_pts = sorted(den, key=lambda p: (-den[p], p))
+    meas = [p for p in by_pts if book.measured(p)]
+    thin = [p for p in by_pts if not book.measured(p)]
+    if len(meas) < 2 or not thin:
+        print("  price paths: the shipped weights have no players to check")
+        return 1
+    nobody = "__unrated__"                   # in no fit at all
+    dw = _FP.get("dens_w", 0.0)
+    c = config()
+    worst, bad, n = 0.0, 0, 0
+    for a, b, event in ((meas[0], meas[1], None), (meas[0], thin[0], None),
+                        (meas[0], nobody, "Davis Cup")):
+        un = P.unrated_level(event, c["unrated_dc"])
+        sp = P.serve_probs(book, a, b, "Hard", stages=c["stages"],
+                           carry=c["carry"], unrated=un)
+        for bo in (3, 5):
+            live = P.price(book, a, b, "Hard", bo, calibrate=False,
+                           unrated=un)
+            harness = price_player(_tuple(book, a, b, sp, bo, 0.0), None,
+                                   dens_w=dw)
+            worst = max(worst, abs(live["p_raw"] - harness))
+            n += 1
+            if b != meas[1]:
+                # the rule itself: the default scale for a match with a
+                # player priced at the tour-wide value, in best of five too
+                s3 = P.format_scale(3)
+                want = (P.scaled_form_sd(book.form[a]["form_sd"], s3,
+                                         book.tour_form_sd),
+                        P.scaled_form_sd(None, s3, book.tour_form_sd))
+                if max(abs(x - y) for x, y in zip(live["form"], want)) > tol:
+                    print(f"  FAIL {a} v {b} best of {bo}: form sds "
+                          f"{live['form']} != {want}")
+                    bad += 1
+    ok = worst <= tol
+    bad += not ok
+    print(f"  {'price.price == harness':<26} {n:>6,} prices max |diff| "
+          f"{worst:.2e}   {'ok' if ok else 'FAIL'}")
+    un = P.unrated_level("Davis Cup")
+    priced = P.price(book, meas[0], nobody, "Hard", 3, unrated=un)
+    totals = S.inputs(book, meas[0], nobody, "Hard", 3, event="Davis Cup")
+    centre = P.price(book, meas[0], nobody, "Hard", 3)
+    key = lambda r: (r["pa_serve"], r["pb_serve"], r["form"])
+    same = key(priced) == key(totals)
+    moved = (not P.UNRATED_DC) or key(totals) != key(centre)
+    bad += not (same and moved)
+    print(f"  {'Davis Cup, Totals == Price':<26} serve "
+          f"{totals['pa_serve']:.4f}/{totals['pb_serve']:.4f} (pool centre "
+          f"{centre['pb_serve']:.4f})   "
+          f"{'ok' if same and moved else 'FAIL'}")
+    return bad
+
+
+def config(surface=True, stages=None, event_w=None, carry=None,
+           unrated_dc=None):
     """One pricing-path configuration.  Defaults are what ships."""
     return {"surface": surface,
             "stages": STAGES if stages is None else stages,
             "event_w": EVENT_W if event_w is None else event_w,
-            "carry": CARRY if carry is None else carry}
+            "carry": CARRY if carry is None else carry,
+            "unrated_dc": (P.UNRATED_DC if unrated_dc is None
+                           else unrated_dc)}
+
+
+def _tuple(book, a, b, sp, bo, dens):
+    """The walk's tuple for one match priced from `book`: serve_probs'
+    two probabilities, the format, each player's own derived form_sd or
+    None (Book.measured), the air density and the block's tour-wide form
+    sd a player without his own is priced at (Book.unscaled_form_sd) --
+    what the live Book holds, so price_player reproduces price.price."""
+    return (sp["pa"], sp["pb"], bo,
+            book.form.get(a, {}).get("form_sd") or None,
+            book.form.get(b, {}).get("form_sd") or None,
+            dens, book.tour_form_sd)
 
 
 def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
@@ -317,12 +400,16 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
                  player_mode=True, half_life_fn=None, supplement=None,
                  stages=None, event_w=None, carry=None, configs=None,
                  book_out=None, start=None):
-    """Yields (index, (pa, pb, best_of, form_sd_a, form_sd_b, dens)).
+    """Yields (index, (pa, pb, best_of, form_sd_a, form_sd_b, dens, tour_sd)).
 
     pa/pb are the serve probabilities from price.serve_probs -- surface,
     the event so far and the three stages already inside them, air density
     not yet (price_player applies it, so dens_w can be fitted).  form_sd_a/b
-    are the players' own derived volatilities, unscaled, or None.
+    are the players' own derived volatilities, unscaled, or None for a
+    player with none, who is priced at tour_sd: the block's own tour-wide
+    value, derived per refit -- the fallback the live price uses
+    (Book.unscaled_form_sd), and whether both players have their own is
+    what price.format_scale asks.
 
     player_mode=False prices the single-number rating with no surface split;
     stages / event_w / carry override what fitted_params says ships.
@@ -409,8 +496,6 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
         den = book.overall["den"]
         if den.get(a, 0) >= MIN_PTS and den.get(b, 0) >= MIN_PTS:
             bo, surf, dens = r[W.R_BO], r[W.R_SURF], r[R_DENS]
-            fa = book.form.get(a, {}).get("form_sd")
-            fb = book.form.get(b, {}).get("form_sd")
             out = []
             for c in cfgs:
                 ev = None
@@ -418,9 +503,12 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
                     bank = run[_bank_key(c)]
                     acc = {p: bank[p] for p in (a, b) if p in bank}
                     ev = P.event_shift(book, acc, c["event_w"])
+                # the same unrated level the live price uses at this event
+                un = P.unrated_level(r[R_TNAME], c.get("unrated_dc"))
                 sp = P.serve_probs(book, a, b, surf if c["surface"] else None,
-                                   stages=c["stages"], ev=ev, carry=c["carry"])
-                out.append((sp["pa"], sp["pb"], bo, fa, fb, dens))
+                                   stages=c["stages"], ev=ev, carry=c["carry"],
+                                   unrated=un)
+                out.append(_tuple(book, a, b, sp, bo, dens))
             if book_out is not None:
                 book_out["book"] = book
             yield idx, (out if configs else out[0])
@@ -437,25 +525,28 @@ def walk_forward(recs, half_life=HALF_LIFE, prior_weight=PRIOR_W,
 
 def _bank_key(c):
     """The pricing path a config's in-event evidence is banked against:
-    whether it prices on the surface split, and its stages / carry switches
-    (the arguments price.event_bank passes on to serve_probs)."""
-    return bool(c["surface"]), c["stages"], c["carry"]
+    whether it prices on the surface split, its stages / carry switches and
+    its Davis Cup unrated level (the arguments price.event_bank passes on
+    to serve_probs)."""
+    return bool(c["surface"]), c["stages"], c["carry"], c.get("unrated_dc")
 
 
 def _bank(book, run, r):
     """Bank one finished match into its event's evidence, both sides, once
     per pricing path in `run` ({_bank_key: evidence}), each residual against
     the match's own pre-event price on that path -- price.event_bank, on
-    the match's own surface unless the path has no surface split.  The
-    shipped path's bank is what the live path (price.event_context) banks
-    from the log (rule 19)."""
+    the match's own surface unless the path has no surface split, with the
+    path's unrated level at this event (price.unrated_level).  The shipped
+    path's bank is what the live path (price.event_context) banks from the
+    log (rule 19)."""
     a, b, surf = r[W.R_W], r[W.R_L], r[W.R_SURF]
-    for (on, stages, carry), acc in run.items():
+    for (on, stages, carry, udc), acc in run.items():
         s = surf if on else None
+        un = P.unrated_level(r[R_TNAME], udc)
         P.event_bank(book, acc, a, b, r[W.R_WSV], r[W.R_WWON],
-                     r[W.R_LSV], r[W.R_LWON], s, stages, carry)
+                     r[W.R_LSV], r[W.R_LWON], s, stages, carry, un)
         P.event_bank(book, acc, b, a, r[W.R_LSV], r[W.R_LWON],
-                     r[W.R_WSV], r[W.R_WWON], s, stages, carry)
+                     r[W.R_WSV], r[W.R_WWON], s, stages, carry, un)
 
 
 def score(pairs):
@@ -552,22 +643,64 @@ def price_tour(m, sd):
     return P.match_prob(pa, pb, bo, sd, sd, 0.0, 0.0)[0]
 
 
-def price_player(m, scale, floor=0.015, style_w=0.0, h2h_w=0.0, cap=None,
+def price_player(m, scale=None, floor=0.015, style_w=0.0, h2h_w=0.0, cap=None,
                  dens_w=0.0):
     """P(winner) from a walk_forward tuple, through price.match_prob.
 
-    `scale` multiplies each player's own form_sd (form_scale) and `dens_w`
-    weights the symmetric air-density shift; both are fitted below.
+    `scale` multiplies each player's form_sd (form_scale) and `dens_w`
+    weights the symmetric air-density shift; both are fitted below.  A
+    number scales every match; a dict, best_of -> scale, is per format
+    (fit_scales) under price.format_scale's rule -- a format's own scale
+    only when both players have their own estimate, else key 3; None is
+    what ships, price.format_scale itself -- the live price's own lookup.
+    A player with no estimate (None in the tuple) is priced at the block's
+    tour-wide value, the tuple's seventh element; a six-element tuple from
+    before 2026-12-12 takes weights.TOUR_FORM_SD.
     style_w / h2h_w are accepted for the older callers' sake and must be
     zero: neither is in the pricing path (both measured at zero -- see
     HANDOFF, "Tested and DO NOT work").
     """
     if style_w or h2h_w:
         raise ValueError("style_w / h2h_w are not in the pricing path")
-    pa, pb, bo, fa, fb, dens = m
-    fa = P.scaled_form_sd(fa, scale, W.TOUR_FORM_SD, floor)
-    fb = P.scaled_form_sd(fb, scale, W.TOUR_FORM_SD, floor)
+    pa, pb, bo, fa, fb, dens = m[:6]
+    tour = m[6] if len(m) > 6 else W.TOUR_FORM_SD
+    measured = fa is not None and fb is not None
+    if scale is None:
+        scale = P.format_scale(bo, measured)
+    elif isinstance(scale, dict):
+        scale = scale.get(bo, scale[3]) if measured else scale[3]
+    fa = P.scaled_form_sd(fa, scale, tour, floor)
+    fb = P.scaled_form_sd(fb, scale, tour, floor)
     return P.match_prob(pa, pb, bo, fa, fb, dens, dens_w)[0]
+
+
+SCALES = (0.3, 0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2)
+
+
+def fit_scales(preds, idxs, dens_w=0.0, grid=SCALES, say=None):
+    """form_scale per format, {3: ..., 5: ...}, each fitted on the matches
+    in `idxs` it prices (price.format_scale's rule): best of five's on best
+    of five between two players with their own estimate, form_scale (key
+    3) on everything else -- best of three, and best of five with a player
+    priced at the tour-wide value.  One scale for both formats
+    over-disperses best of five and, pulled down by it, under-disperses
+    best of three (review #110; on the 2008-17 train half 0.70 and 0.50).
+    `say` prints the table."""
+    def which(m):
+        return 5 if (m[2] == 5 and m[3] is not None
+                     and m[4] is not None) else 3
+    out = {}
+    for f in (3, 5):
+        ix = [i for i in idxs if which(preds[i]) == f]
+        if not ix:
+            continue
+        lls = {sc: logloss([price_player(preds[i], sc, dens_w=dens_w)
+                            for i in ix]) for sc in grid}
+        out[f] = min(grid, key=lls.get)
+        if say:
+            for sc in grid:
+                say(f"   best of {f}  scale {sc:.2f}   {lls[sc]:.5f}")
+    return out
 
 
 if __name__ == "__main__":
@@ -629,12 +762,11 @@ if __name__ == "__main__":
         print(f"   sd {sd:.3f}   {ll:.5f}")
     print(f"   -> {best['tour_sd']:.3f}")
 
-    print("\nfit on TRAIN: scale on each player's own derived form_sd")
-    for sc in (0.3, 0.4, 0.5, 0.6, 0.7, 0.85, 1.0, 1.2):
-        ll = logloss([price_player(play[i], sc) for i in tr])
-        if ll < best.get("play_ll", 9): best.update(play_ll=ll, play_scale=sc)
-        print(f"   scale {sc:.2f}   {ll:.5f}")
-    print(f"   -> {best['play_scale']:.2f}")
+    print("\nfit on TRAIN: scale on each player's own derived form_sd, "
+          "per format")
+    best["play_scale"] = fit_scales(play, tr, say=print)
+    print(f"   -> best of 3 {best['play_scale'][3]:.2f}, "
+          f"best of 5 {best['play_scale'][5]:.2f}")
 
     print("\nfit on TRAIN: weight on AIR DENSITY")
     for dw in (0.0, 0.05, 0.10, 0.20, 0.40):
@@ -717,7 +849,8 @@ if __name__ == "__main__":
          [apply_cal(price_tour(tour[i], best["tour_sd"]), b_tour) for i in te]),
     ]
     for nm, _ in ladder[1:]:
-        rows.append((nm if nm.startswith("  ") else f"{nm} (scale {sc:.2f})",
+        rows.append((nm if nm.startswith("  ") else
+                     f"{nm} (scale {sc[3]:.2f}/{sc[5]:.2f})",
                      [price_player(store[nm][i], sc) for i in te]))
     rows.append((f"  + air density (w={best['dens_w']:.2f})",
                  [price_player(play[i], sc, dens_w=best["dens_w"])
@@ -812,7 +945,16 @@ if __name__ == "__main__":
     keep = {k: _FP[k] for k in _FP if k.endswith("_note")}
     out = dict(keep)
     out.update({
-        "form_sd": best["tour_sd"], "form_scale": best["play_scale"],
+        # "form_sd" is the tour-wide RUNG's sd (price_tour; no form_scale),
+        # not what a player without his own estimate is priced at -- that
+        # is weights.json's tour_form_sd, derived per refit (review #78).
+        # form_scale is best of three's, and every match's that has no
+        # format key of its own or a player priced at the tour-wide value;
+        # price.format_scale reads form_scale_bo5 for best of five between
+        # two players with their own estimate (fit_scales fits each on the
+        # matches it prices).
+        "form_sd": best["tour_sd"], "form_scale": best["play_scale"][3],
+        "form_scale_bo5": best["play_scale"][5],
         # neither is in the pricing path; both measured at zero for the
         # life of the project and are no longer swept (see HANDOFF)
         "style_w": 0.0, "h2h_w": 0.0,
@@ -842,6 +984,9 @@ if __name__ == "__main__":
         # dropped it after the backtest step and the final gate caught the
         # shipped weights.json disagreeing with the harness
         "prior_evidence": W.PRIOR_EVIDENCE,
+        # not fitted here: every match it moves is below MIN_PTS (an
+        # unrated player at a Davis Cup tie, review #50) -- carried through
+        "unrated_dc": P.UNRATED_DC,
         "train_years": TRAIN_YEARS, "test_log_loss": ll_final,
         # the two numbers the app's "the model" tab shows beside the headline
         "test_matches": len(te),

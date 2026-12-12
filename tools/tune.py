@@ -1,12 +1,13 @@
 """
-Hyperparameter sweep.   PYTHONPATH=. python3 tools/tune.py [start_year] [--write]
+Hyperparameter sweep.   PYTHONPATH=. python3 tools/tune.py [start_year]
 
 SUPERSEDED, kept as the record of the 2026-09-08 sweep.  The constants are
 now swept one at a time, paired, and read on BOTH halves by
 tools/knobsweep.py (rules 1 and 32), and fitted_params.json is written by
 backtest.py with every switch it ran with (rule 7).  So this prints its
-winner and writes the shipped fitted_params.json -- the one next to the code,
-wherever it is run from -- only when given --write.
+winner and writes nothing (an old --write is ignored): it used to write one
+scalar form_scale, which would now sit beside the per-format scales
+backtest.py fits.
 
 half_life, prior_weight and the training window have been chosen rather than
 fitted since M2.  This fits them.
@@ -29,20 +30,16 @@ half_life 270 "beat" 1460 by 0.008 while scoring 29,037 matches against
 36,916.  All comparisons below run on the intersection.
 """
 
-import json
-import os
 import sys
 import time
 
 from load import latest_year
 from backtest import (records, walk_forward, price_tour, price_player,
-                      logloss, score, fit_calibration, apply_cal)
+                      logloss, score, fit_calibration, apply_cal, fit_scales)
 
 HALF_LIVES = (270, 365, 548, 730, 1095, 1460)
 PRIOR_WEIGHTS = (75, 150, 300, 600)
 TRAIN_YEARS = (5, 8, 12)
-FP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                  "fitted_params.json")
 
 
 def split(recs, idxs):
@@ -53,10 +50,14 @@ def split(recs, idxs):
 
 
 def best_form(preds, tr, player, grid):
+    """(train log loss, the fitted spread): form_scale per format as
+    backtest.py fits it (fit_scales), or the tour-wide sd."""
+    if player:
+        bs = fit_scales(preds, tr, grid=grid)
+        return logloss([price_player(preds[i], bs) for i in tr]), bs
     b, bs = 1e9, None
     for g in grid:
-        ll = logloss([(price_player(preds[i], g) if player
-                       else price_tour(preds[i], g)) for i in tr])
+        ll = logloss([price_tour(preds[i], g) for i in tr])
         if ll < b:
             b, bs = ll, g
     return b, bs
@@ -133,7 +134,7 @@ if __name__ == "__main__":
         ll, sc = best_form(preds, ptr, True, (0.6, 0.75, 0.85, 1.0, 1.2))
         finals.append((ll, hl, pw, sc, preds, ptr, pte))
         print(f"   half_life {hl:>5}  prior_w {pw:>4}   train ll {ll:.5f}"
-              f"   scale {sc:.2f}", flush=True)
+              f"   scale {sc[3]:.2f}/{sc.get(5, sc[3]):.2f}", flush=True)
 
     finals.sort(key=lambda r: r[0])
     ll, hl, pw, sc, preds, tr, te = finals[0]
@@ -142,23 +143,15 @@ if __name__ == "__main__":
     tll, tbr, tac, n = score(test)
 
     print(f"\n{'='*60}\nWINNER  half_life={hl}  prior_weight={pw}  "
-          f"train_years={yrs}  form_scale={sc:.2f}")
+          f"train_years={yrs}  form_scale={sc[3]:.2f}/{sc.get(5, sc[3]):.2f}")
     print(f"TEST ({n:,} matches)  log loss {tll:.5f}   brier {tbr:.5f}"
           f"   acc {tac:.4f}")
 
-    new = {"half_life_days": hl, "prior_weight": pw, "train_years": yrs,
-           "form_scale": sc, "calibration_b": b, "test_log_loss": tll,
-           "tuned_on": f"{y0}-{latest_year()} walk-forward, train half only"}
-    if "--write" not in sys.argv:
-        print(f"\nnot written -- a superseded method; --write puts these into "
-              f"{FP}:\n{json.dumps(new, indent=2)}")
-        sys.exit(0)
-    try:
-        fp = json.load(open(FP))
-    except OSError:
-        fp = {}
-    fp.update(new)
-    with open(FP + ".tmp", "w") as fh:
-        json.dump(fp, fh, indent=2)
-    os.replace(FP + ".tmp", FP)
-    print(f"\nwrote {FP}")
+    # Nothing is written back.  This used to put one scalar form_scale, a
+    # calibration slope and a key no other writer knows into the
+    # fitted_params.json of the working directory, beside the per-format
+    # scales backtest.py fits.  A winner here is adopted by setting its
+    # keys in fitted_params.json and refitting with backtest.py, which
+    # fits the rest and writes back what it ran with (rule 7).
+    print("\nnot written: set the winner in fitted_params.json, then refit "
+          "with backtest.py")

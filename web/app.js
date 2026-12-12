@@ -1138,7 +1138,8 @@ async function loadAbout() {
             : 'current'}</td></tr>
       <tr><td>tour average serve</td><td class="num">${m.tour_avg.toFixed(5)}</td><td class="note"></td></tr>
       <tr><td>tour-wide form_sd</td><td class="num">${m.tour_form_sd.toFixed(4)}</td><td class="note">per-player values shrink toward this</td></tr>
-      <tr><td>form_scale</td><td class="num">${m.form_scale ?? '—'}</td><td class="note">fitted by backtest.py</td></tr>
+      <tr><td>form_scale</td><td class="num">${m.form_scale ?? '—'}${m.form_scale_bo5 != null ? ` / ${m.form_scale_bo5}` : ''}</td><td class="note">fitted by backtest.py${m.form_scale_bo5 != null ? '; the second is best of five, between two players with their own volatility estimate' : ''}</td></tr>
+      ${m.unrated_dc ? `<tr><td>unrated at a Davis Cup tie</td><td class="num">−${m.unrated_dc}</td><td class="note">a player with no rating at all, on serve and on return, below the pool centre</td></tr>` : ''}
       <tr><td>refit cadence</td><td class="num">${h.refit_days ? h.refit_days + ' days' : '—'}</td><td class="note">how often the harness refits the ratings — a model parameter, measured</td></tr>
       <tr><td>surface carry cap</td><td class="num">${h.carry_cap ?? '—'}</td><td class="note">recent form carried onto the surface rating, at most this much</td></tr>
       <tr><td>density weight</td><td class="num">${m.dens_w ?? '—'}</td><td class="note">real, and nearly worthless for a moneyline — it is symmetric</td></tr>

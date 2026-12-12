@@ -44,7 +44,9 @@ try:
         _FP = json.load(_fh)
 except OSError:
     _FP = {}
-DEFAULT_FORM_SD = _FP.get("form_sd", 0.020)
+# (fitted_params "form_sd" is the TOUR-WIDE ladder rung's sd, which nothing
+# prices with; the volatility a player without his own estimate is priced
+# at is weights.json's tour_form_sd -- Book.tour_form_sd.  review #78)
 
 # Nonlinear residual curves (tools/curves.py).  Separate from
 # fitted_params.json because these are shapes, not scalars: a single weight
@@ -65,6 +67,39 @@ CURVE_K = float(_FC.get("k", 1.0))
 # entry codes, for --entry and the report line
 F_ENTRY = {"": 0, "Q": 1, "WC": 2, "LL": 3, "PR": 4, "SE": 5}
 ENTRY_CHOICES = ("main", "Q", "WC", "LL", "PR", "SE")
+
+# A player with no rating at all -- nothing in the five-year main fit or the
+# qualifying/Challenger supplement -- is priced at the centre of the rated
+# pool, (TOUR_AVG, 1 - TOUR_AVG), some 0.04 below an average 1,500-point
+# regular on each side.  At a Davis Cup tie that is far too high: the small
+# nations' players the fit has never seen were priced at 43% on average and
+# won 17% of 157 rubbers, 2016-24 (review #50).  So at a Davis Cup tie an
+# unrated player sits UNRATED_DC below the centre on serve AND on return
+# (fitted_params unrated_dc, fitted on the train half; 0 = off).  Keyed on
+# the event: elsewhere unrated players have become rare (160 in the 2008-17
+# train half, 18 in the 2017-26 test half -- too few to confirm a level
+# on).  Only Book.rating moves; event_bank measures the in-event evidence
+# against serve_probs with the same level, so the step corrects toward the
+# price it is added to (since the in-event fix of 2026-12-12 the bank is
+# that price; the walk never banks a Davis Cup rubber, all coded RR).
+UNRATED_DC = float(os.environ.get("TENNIS_UNRATED_DC")
+                   or _FP.get("unrated_dc", 0.0))
+
+
+def davis_cup(tournament):
+    """Is this event a Davis Cup tie?  The one test both the live price (the
+    typed event) and the walk-forward (the archive's tourney_name) make, so
+    the two cannot key the unrated level differently (rule 19)."""
+    return str(tournament or "").strip().lower().startswith("davis cup")
+
+
+def unrated_level(tournament, d=None):
+    """(serve, ret) for a player with no rating at this event, or None for
+    the pool centre.  `d` overrides UNRATED_DC (the harness sweeps it)."""
+    d = UNRATED_DC if d is None else d
+    if d and davis_cup(tournament):
+        return (TOUR_AVG - d, 1.0 - TOUR_AVG - d)
+    return None
 
 
 def _bucket(name, v):
@@ -379,31 +414,37 @@ def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
     if not here:
         return None, base, "no serve stats"
     acc = {}
+    # the level a player with no rating is priced at here (a Davis Cup tie):
+    # his evidence is measured against the price it will be added to
+    un = unrated_level(tournament)
     for m in here:
         for pid, opp, svpt, won, osv, own in (
                 (m.w_id, m.l_id, m.w_svpt, m.w_won, m.l_svpt, m.l_won),
                 (m.l_id, m.w_id, m.l_svpt, m.l_won, m.w_svpt, m.w_won)):
             if pid in (a_id, b_id):
                 event_bank(base, acc, pid, opp, svpt, won, osv, own,
-                           m.surface if surface else None)
+                           m.surface if surface else None, unrated=un)
     return event_shift(base, acc, w), base, None
 
 
 def event_bank(book, acc, pid, opp, svpt, won, osv, own, surface=None,
-               stages=None, carry=None):
+               stages=None, carry=None, unrated=None):
     """Fold one completed match into `acc`, the running evidence at an event.
 
     acc[pid] = [serve pts, serve residual, return pts, return residual,
     matches], residuals against what the pre-event price of THIS match
     expected on the pricing path the shift will be added to:
-    serve_probs(book, pid, opp, surface, stages=stages, carry=carry).
+    serve_probs(book, pid, opp, surface, stages=stages, carry=carry,
+    unrated=unrated).
     `surface` is the banked match's own -- the surface ratings and
     tour_avg(surface) when both players have a surface split, the overall
     ratings and TOUR_AVG when not -- or None for a path with no surface
     split (an all-surfaces price); `stages` / `carry` are the path's
-    switches, serve_probs's defaults (what ships) when None.  That is the
-    expectation the price the shift lands on starts from, so the step
-    corrects toward the price it is added to.
+    switches, serve_probs's defaults (what ships) when None; `unrated` is
+    the event's level for a player with no rating (unrated_level: below the
+    pool centre at a Davis Cup tie, None elsewhere), as the price uses it.
+    That is the expectation the price the shift lands on starts from, so
+    the step corrects toward the price it is added to.
 
     Until 2026-12-12 it was always the overall ratings and TOUR_AVG, on
     every path, so on the shipped one at a clay or grass event the
@@ -436,7 +477,8 @@ def event_bank(book, acc, pid, opp, svpt, won, osv, own, surface=None,
     """
     if svpt <= 0 or osv <= 0:
         return
-    sp = serve_probs(book, pid, opp, surface, stages=stages, carry=carry)
+    sp = serve_probs(book, pid, opp, surface, stages=stages, carry=carry,
+                     unrated=unrated)
     e = acc.setdefault(pid, [0.0, 0.0, 0.0, 0.0, 0])
     e[0] += svpt
     e[1] += won - sp["pa"] * svpt
@@ -835,7 +877,8 @@ class Book:
         self.names = w.get("names", {})
         self.form = w["form"]
         self.surface = w["surface"]
-        self.tour_form_sd = w.get("tour_form_sd", 0.035)
+        import weights as W
+        self.tour_form_sd = w.get("tour_form_sd", W.TOUR_FORM_SD)
         # carry the recent form shift onto the surface rating (Book.rating).
         # An attribute rather than a constant so the harness can switch it
         # off and measure what it is worth.
@@ -896,8 +939,12 @@ class Book:
                 self.names, query, self.prominence))
         return c[0]["id"], c[0]["name"], [x["name"] for x in c[1:4]]
 
-    def rating(self, pid, surface=None, carry=None):
+    def rating(self, pid, surface=None, carry=None, unrated=None):
         """(serve, ret, n, surface_weight, on_surface_n).
+
+        `unrated` is the (serve, ret) a player absent from the fit is priced
+        at -- unrated_level(), the Davis Cup default -- or None for the
+        centre of the rated pool, (TOUR_AVG, 1 - TOUR_AVG).
 
         Surface ability is the empirical-Bayes combination derived in
         weights.py -- on-surface record combined with off-surface record,
@@ -913,8 +960,9 @@ class Book:
         warns about.
         """
         o = self.overall
-        s = o["serve"].get(pid, TOUR_AVG)
-        r = o["ret"].get(pid, 1 - TOUR_AVG)
+        s0, r0 = unrated or (TOUR_AVG, 1 - TOUR_AVG)
+        s = o["serve"].get(pid, s0)
+        r = o["ret"].get(pid, r0)
         n = o["den"].get(pid, 0.0)
         e = self.surface.get(pid, {}).get(surface) if surface else None
         if not e:
@@ -960,16 +1008,52 @@ class Book:
         f = out["land"]
         return f * out["first"] + (1 - f) * out["second"]
 
+    def measured(self, pid):
+        """Does this player have his own derived form_sd?  Without one he
+        is priced at the fit's tour-wide value, and format_scale keeps the
+        default form_scale for his match."""
+        return bool(self.form.get(pid, {}).get("form_sd"))
+
+    def unscaled_form_sd(self, pid):
+        """The player's own derived form_sd, or this fit's tour-wide value
+        when he has none -- before form_scale.  The walk-forward yields the
+        two parts (own estimate or None, and the block's tour value), so
+        the harness falls back to the same per-refit number the live price
+        does."""
+        return self.form.get(pid, {}).get("form_sd") or self.tour_form_sd
+
     def form_sd(self, pid, scale=1.0, floor=0.015):
-        return scaled_form_sd(self.form.get(pid, {}).get("form_sd"), scale,
+        return scaled_form_sd(self.unscaled_form_sd(pid), scale,
                               self.tour_form_sd, floor)
 
 
 def scaled_form_sd(f, scale, tour_sd, floor=0.015):
     """A player's match-day volatility as the recursion consumes it: their
     own derived form_sd (or the tour's, when they have none) times the
-    fitted form_scale, floored."""
+    fitted form_scale, floored.  Both are in the same pre-scale units."""
     return max((f if f else tour_sd) * scale, floor)
+
+
+def format_scale(best_of, measured=True):
+    """form_scale for a best-of-`best_of` match: fitted_params
+    form_scale_bo<n> where the format has its own and BOTH players have
+    their own derived form_sd (`measured`, Book.measured), else form_scale.
+
+    Best of five has its own since 2026-12-12 (review #110): the measured
+    volatility the recursion draws over-disperses a five-set match between
+    two established players.  A player with no estimate of his own -- a
+    qualifier, a wildcard, a small nation's Davis Cup player -- is priced
+    at the tour-wide value, which stands in for what the model does not
+    know about him, and five sets do not shrink that.  Those matches are
+    over-confident already at form_scale (on the walk at MIN_PTS 0 the
+    favourite was priced 0.78 / 0.74 on the two halves and won 0.72 /
+    0.71), and best of five's scale on them cost +0.017 and +0.012 a match
+    (t -3.3 and -2.4).  So such a match keeps form_scale for both
+    players.  backtest.price_player reads it here too, with the same test,
+    so the two cannot differ (rule 19)."""
+    if measured and f"form_scale_bo{best_of}" in _FP:
+        return _FP[f"form_scale_bo{best_of}"]
+    return _FP.get("form_scale", 1.0)
 
 
 DENS_CAP = 0.03             # clamp on the symmetric air-density shift
@@ -980,7 +1064,7 @@ def _clamp(p):
 
 
 def serve_probs(book, a_id, b_id, surface=None, stages=None, ev=None,
-                nws=None, carry=None):
+                nws=None, carry=None, unrated=None):
     """The two serve-point probabilities the recursion consumes, and how.
 
     THE ONE PLACE the rating layer becomes a matchup.  backtest.walk_forward
@@ -1003,18 +1087,21 @@ def serve_probs(book, a_id, b_id, surface=None, stages=None, ev=None,
 
     `stages` / `carry` default to what fitted_params.json ships, so the
     CLI, the app, the simulator and the harness all read the same switch.
+    `unrated` is where a player with no rating at all sits (unrated_level:
+    below the pool centre at a Davis Cup tie, else None for the centre);
+    the live price and the walk-forward both pass unrated_level(event).
     """
     if stages is None:
         stages = _FP.get("three_stage_serve", False)
-    sa, ra, na, wa, nsa = book.rating(a_id, surface, carry)
-    sb, rb, nb, wb, nsb = book.rating(b_id, surface, carry)
+    sa, ra, na, wa, nsa = book.rating(a_id, surface, carry, unrated)
+    sb, rb, nb, wb, nsb = book.rating(b_id, surface, carry, unrated)
     if surface and not (wa and wb):
         # both on the surface split, or neither.  One player on a
         # long-window surface rating against another on the current overall
         # rating is not a fair matchup, and the harness never priced one;
         # the CLI did, until 2026-09-11.
-        sa, ra, na, wa, nsa = book.rating(a_id, None)
-        sb, rb, nb, wb, nsb = book.rating(b_id, None)
+        sa, ra, na, wa, nsa = book.rating(a_id, None, unrated=unrated)
+        sb, rb, nb, wb, nsb = book.rating(b_id, None, unrated=unrated)
     ta = tour_avg(surface) if (surface and wa and wb) else TOUR_AVG
     rbar = 1 - ta
     pa = _clamp(ta + (sa - ta) - (rb - rbar))
@@ -1094,16 +1181,21 @@ def calibrated(p_raw):
 
 def price(book, a_id, b_id, surface=None, best_of=3, form_scale=None,
           calibrate=True, dens=0.0, curve_adj=0.0, stages=None, ev=None,
-          nws=None, dens_w=None):
+          nws=None, dens_w=None, unrated=None):
     """Fair probability for A: serve_probs -> match_prob -> curves -> calibration.
 
     Every layer that moves a number lives in one of the two shared functions
     above, which the backtest prices through as well.  What is left here is
     the two layers that are FITTED ON the backtest's output and so cannot be
-    inside it: the residual curves and the calibration slope.
+    inside it: the residual curves and the calibration slope.  `unrated` is
+    unrated_level(tournament) -- the caller knows the event, this does not.
+    `form_scale` None is the fitted one for this format and these two
+    players, format_scale().
     """
-    scale = _FP.get("form_scale", 1.0) if form_scale is None else form_scale
-    sp = serve_probs(book, a_id, b_id, surface, stages=stages, ev=ev, nws=nws)
+    scale = (format_scale(best_of, book.measured(a_id) and book.measured(b_id))
+             if form_scale is None else form_scale)
+    sp = serve_probs(book, a_id, b_id, surface, stages=stages, ev=ev, nws=nws,
+                     unrated=unrated)
     fa, fb = book.form_sd(a_id, scale), book.form_sd(b_id, scale)
     if nws:
         # a fitness doubt is a WIDER range of outcomes, not only a lower
@@ -1177,7 +1269,9 @@ def vs_tour_average(book, pid, surface=None, best_of=3):
         # serve_probs' rule: on the surface split, or on the overall rating
         sv, rt, _n, w, _ns = book.rating(pid, None)
     ta = tour_avg(surface) if (surface and w) else TOUR_AVG
-    scale = _FP.get("form_scale", 1.0)
+    # the reference opponent has no form estimate of his own, so the match
+    # keeps the default scale in either format (format_scale's rule)
+    scale = format_scale(best_of, False)
     p_raw, _pa, _pb, _shift, _dw = match_prob(
         _clamp(sv), _clamp(ta - (rt - (1 - ta))), best_of,
         book.form_sd(pid, scale), scaled_form_sd(None, scale, book.tour_form_sd))
@@ -1837,7 +1931,8 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
     nws, ndet = inputs["nws"], inputs["ndet"]
     cadj, detail = inputs["cadj"], inputs["detail"]
     r = price(base, a["id"], b["id"], surface, best_of, form_scale,
-              calibrate=calibrate, dens=dens, curve_adj=cadj, ev=ev, nws=nws)
+              calibrate=calibrate, dens=dens, curve_adj=cadj, ev=ev, nws=nws,
+              unrated=unrated_level(tournament))
     an, bn = a["name"], b["name"]
 
     p_(f"\n{an}  vs  {bn}")
@@ -2023,7 +2118,8 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
             if book.live:
                 before = price(base, a["id"], b["id"], surface, best_of,
                                form_scale, calibrate=calibrate, dens=dens,
-                               curve_adj=cadj, ev=ev)["p_a"]
+                               curve_adj=cadj, ev=ev,
+                               unrated=unrated_level(tournament))["p_a"]
                 r["news_logged"] = N.log_applied({
                     "asof": str(asof_date(book)), "a": a["id"], "b": b["id"],
                     "surface": surface, "best_of": best_of,
