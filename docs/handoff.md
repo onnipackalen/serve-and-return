@@ -9,8 +9,8 @@ lab notebook — every finding, every dead end, in order.
 
 **State on handover (2026-12-12).** **The second review's fixes, the
 qualifying/Challenger supplement restored, and a refit — on branch
-`overnight-20261212`, committed locally, not pushed and not merged into
-main: the user decides both** (Next steps item 0). Overnight, with the user
+`overnight-20261212`, fast-forwarded into main and pushed on 2026-12-13 at
+the user's word, with the site** (Next steps item 0, done). Overnight, with the user
 asleep ("find flaws, improve, don't ask"), the 128 findings of the second
 flaw review were worked in twelve groups, each in its own clone and branch,
 reviewed and squash-merged; the merged tree was refit (339d83f), a final
@@ -87,7 +87,7 @@ carries the new ones). Its browser check passed on 2026-12-13: 136 of 136
 answers match the local app (113 s). The explainer was
 refreshed after #115 on 2026-12-13 and quotes 0.60741; what it still leaves
 stale is in Known problems. Known problems and Next steps list every item
-left open. **Start at Next steps item 0.**
+left open. **Start at Next steps item 1.**
 
 **Earlier handover (2026-12-10).** **A review, and the fixes it asked
 for.** The user asked for the project's flaws: 74 findings, each checked by a
@@ -262,7 +262,7 @@ folds, 2026-12-12 after #115) has not been tried as an input. Whether the model 
 qualifying/Challenger supplement, refit twice (339d83f, then 6dd6f4d after
 the final review), then review finding #115 (the grass contrast against hard
 and carpet only, a293532) and a third refit (65a6701); branch
-`overnight-20261212`, not pushed. **ALL GATES PASS, nine gates.** **0.60741
+`overnight-20261212`, on main and pushed since 2026-12-13. **ALL GATES PASS, nine gates.** **0.60741
 on 22,484 test matches** (43,553 scorable, train 21,069; Brier 0.21089;
 0.60787 and 0.21110 before #115). Ladder: tour-wide 0.61340; + calibration
 0.61327 (−0.00014, t 3.04); per-player surface + form (`form_scale` 0.70,
@@ -2407,21 +2407,12 @@ list, with a status per finding, is the table at the end of
   with stats (195,539 in all), and §09 keeps the dated "105,000" on
   purpose; §18 says the public copy is a snapshot of the last refit and asks
   136 golden questions, true of the public site only after the push. The
-  page shows the unpushed `overnight-20261212` numbers: if that branch is
-  dropped or changed, bring the page back in line with main.
-- **Scratch clones of the night can be deleted**:
-  `/private/tmp/claude-501/s/192650824298/scratchpad/clones/` (refit-b,
-  docs-pass, the per-group clones, and #115's grass115* and docs115),
-  `/private/tmp/claude-501/s/192650824298/scratchpad/refit-b/`,
-  `/private/tmp/claude-501/s/192650824298/scratchpad/work/grass115/` and
-  `/private/tmp/claude-501/s/192650824298/scratchpad/work/grass115-verify/`
-  (#115's caches, pairings and logs, 236 MB; what is worth keeping was
-  copied to `cache/overnight-20261212/grass115/`), and the site rebuild's
-  and the final check's scratch,
-  `/private/tmp/claude-501/s/192650824298/scratchpad/site115/` and
-  `/private/tmp/claude-501/s/192650824298/scratchpad/final115/`; the scratchpad is wiped after about
-  three idle days anyway, and everything kept is in
-  `cache/overnight-20261212/`.
+  page shows main's numbers since the 2026-12-13 push.
+- **The night's scratch work** (the per-group clones, #115's caches and
+  pairings, the site and final-check scratch) lived in the session's
+  temporary scratchpad, which is wiped after about three idle days; what is
+  worth keeping is in `cache/overnight-20261212/` (#115's pairings and logs
+  in `cache/overnight-20261212/grass115/`).
 - Resolved in the docs commit, listed so the reports' concerns can be
   traced: the stale acc-qc figures in `features.py`'s comment and in the
   curves note's template (now −0.00092 on 23,085, t 3.95), and the
@@ -2505,34 +2496,20 @@ The second review's full list, with a status per finding, is
 `docs/review-20261211.md`; every item below that came from it carries its
 number. Most valuable first.
 
-0. **Review, merge and push — the user's call.** Two local branches:
-   `overnight-20261212` here (main f3a65ae plus the night's commits, the
-   last of them #115 and its refit, a293532 and 65a6701, then the docs pass
-   87fc9c9 and the final check eafe6c9) and
-   `overnight-20261212` in `../Tennis-site` (the static site: one commit on
-   origin/main, 9766449, built on 2026-12-13 from eafe6c9, after #115; its
-   golden hashes and the snippet are regenerated, and its browser check
-   passed, 136 of 136, as the commit message records). Look first at (a) the state paragraph at the top
-   and the status table at the end of `docs/review-20261211.md`; (b) the measurement record,
-   `cache/overnight-20261212/measure-final.md`, which has every number above
-   with its log (its "#115 adopted" section first); (c) the changes that
-   move prices most — the in-event
-   posterior step (`price.event_shift`, `price.event_bank`), the
+0. **Done 2026-12-13: merged and pushed, at the user's word.** Both
+   `overnight-20261212` branches were fast-forwarded into their mains and
+   pushed: serve-and-return from f3a65ae (`git log f3a65ae..main`, one
+   squash commit per group, each naming its findings) and the site from
+   db520a1 to 9766449 (built from eafe6c9, checked in the browser 136 of 136
+   before the push). To review the night after the fact, read (a) the state
+   paragraph at the top and the status table at the end of
+   `docs/review-20261211.md`; (b) `cache/overnight-20261212/measure-final.md`,
+   every number with its log; (c) the changes that move prices most: the
+   in-event posterior step (`price.event_shift`, `price.event_bank`), the
    qualifying/Challenger path (`load.qual_day`, `load(qual_chall=True)`,
-   `features.qc_days`), the per-format `form_scale`
-   (`price.format_scale`, `backtest.fit_scales`) and, on grass only, the
-   grass contrast (`weights.SURFACE_POOL`; its caveats are in Known
-   problems); then `git log main..overnight-20261212`, one
-   squash commit per group, each naming its findings. Price a few names in
-   the app (`python3 tennis.py app`) and on the site branch's page side by
-   side, a thin clay specialist on grass among them. The band panel's "it
-   sorts the same way" was reworded on
-   2026-12-12, late (Known problems: resolved), and the site rebuilt and its
-   hashes and snippet regenerated from that commit (all 136 hashes as before).
-   The site's browser check of 6ad78e8, the build before #115, ran on
-   2026-12-12 and passed (136 of 136 in 123 s, the page served from
-   127.0.0.1); the rebuild after #115 (9766449, from eafe6c9) passed it on
-   2026-12-13, 136 of 136 in 113 s. To repeat it after any rebuild: serve
+   `features.qc_days`), the per-format `form_scale` (`price.format_scale`,
+   `backtest.fit_scales`) and #115's `weights.SURFACE_POOL`.
+   **The site's browser check, after every rebuild:** serve
    `../Tennis-site` on 127.0.0.1 (a temporary `site` entry in the tracked
    `.claude/launch.json`, `python3 -m http.server 8766`, restored after;
    `crypto.subtle` needs localhost, and the page fetches Pyodide 0.27.7
@@ -2545,12 +2522,9 @@ number. Most valuable first.
    there before a model error would. After any rebuild, regenerate the
    hashes and the snippet (`golden_hashes.py`, `make_sitecheck.py` beside
    it; `sitecheck_selftest.py` re-checks the JS hashing against Python).
-   The site commit's message names the commit it was built from (eafe6c9;
-   a rebuild names its own) and records the check. Then merge both into
-   their mains and push both; nothing
-   was pushed overnight. After the push the same hashes (the regenerated
-   ones) check the public URL; the 2026-12-10 hashes are obsolete (all 69
-   questions asked both days changed).
+   The site commit's message names the commit it was built from and records
+   the check. After a push the same hashes check the public URL; the
+   2026-12-10 hashes are obsolete (all 69 questions asked both days changed).
 1. **A networked refresh, then the weekly rhythm.** `python3 weather.py
    fetch` (`python3 update.py` fetches weather too), then put San Diego
    (2021–22), Marbella and Parma (2021) back in `venues.VENUES`, measure the
