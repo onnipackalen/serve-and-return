@@ -2227,6 +2227,11 @@ list, with a status per finding, is the table at the end of
   between those two rests on the band's own measurement, and the comments
   say the same. The site was rebuilt from the polish commit: 136 questions,
   0 errors, and 0 of the 136 golden hashes changed (text only).
+- **`elo_after_curves`' own note in `fitted_params.json` still says
+  `curves.py write` drops it.** True until the late polish, which kept the
+  block byte for byte on purpose (no curve value moved); the next
+  `python3 tools/curves.py elo` writes the new text. The page does not show
+  the note.
 - **Calibration is switched on or off on the test half** (`backtest.py`:
   `use_cal = ll_cal < ll_uncal` on test numbers) — a look at the test set
   inside a shipped decision. It has said OFF at every refit since 2026-09-11.
@@ -2265,7 +2270,9 @@ list, with a status per finding, is the table at the end of
   stamp sets 80,652 main-tour matches beside 135k qualifying/Challenger rows
   with stats (195,539 in all), and §09 keeps the dated "105,000" on
   purpose; §18 says 136 golden questions, true of the public site only
-  after the push.
+  after the push. Also look for the claim the band panel dropped in the
+  late polish (that the closing-line check sorts the bands; GOOD and FAIR
+  tie on it since 2026-12-12): the explainer was not searched for it.
 - **Scratch clones of the night can be deleted**:
   `/private/tmp/claude-501/s/192650824298/scratchpad/clones/` (refit-b,
   docs-pass and the per-group clones) and
@@ -2386,10 +2393,13 @@ number. Most valuable first.
    hashes and the snippet (`golden_hashes.py`, `make_sitecheck.py` beside
    it; `sitecheck_selftest.py` re-checks the JS hashing against Python).
    Say in the site commit's message that it was checked, as 2026-12-10's
-   did. Then merge both into their mains and push both; nothing was pushed
-   overnight. After the push the same hashes check the public URL; the
-   2026-12-10 hashes are obsolete (all 69 questions asked both days
-   changed).
+   did, and fix the commit it names: the message (b46646a) still says
+   "Built by tools/build_site.py from serve-and-return f473b99", because
+   the polish amend kept it, but every file it ships is 7b4eb66's (checked
+   file by file). Then merge both into their mains and push both; nothing
+   was pushed overnight. After the push the same hashes check the public
+   URL; the 2026-12-10 hashes are obsolete (all 69 questions asked both
+   days changed).
 1. **A networked refresh, then the weekly rhythm.** `python3 weather.py
    fetch` (`python3 update.py` fetches weather too), then put San Diego
    (2021–22), Marbella and Parma (2021) back in `venues.VENUES`, measure the

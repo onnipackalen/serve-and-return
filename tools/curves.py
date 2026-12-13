@@ -1254,8 +1254,9 @@ def selftest(n=30000, beta=0.06, seed=2026):
 
     And `curves.py write` (write_command) must keep fitted_params.json's
     elo_after_curves byte for byte when no curve value moves, and drop it,
-    saying `curves.py elo` is needed, when one does -- checked on a
-    stand-in file in a temporary directory, never the shipped one.
+    saying `curves.py elo` is needed, when one does: k, or a fitted value
+    at the same k -- checked on a stand-in file in a temporary directory,
+    never the shipped one.
     """
     import contextlib
     import io
@@ -1353,29 +1354,43 @@ def selftest(n=30000, beta=0.06, seed=2026):
         # fitted_params.json beside the file the last name's write() just
         # wrote: the same rows and k again move no curve value, so the block
         # stays byte for byte; k 1.25 moves k, so it goes, and the command
-        # says to run `curves.py elo`
+        # says to run `curves.py elo`.  So must a write at that same k whose
+        # fitted values move: the covariate's sign flipped swaps the outer
+        # buckets' values (a write_command that compared k alone passed the
+        # first two cases)
         params = os.path.join(tmp.name, "fitted_params.json")
-        with open(params, "w") as fh:
-            json.dump({"form_scale": 0.7, "elo_after_curves": {"k": 1.0}},
-                      fh, indent=2)
-        with open(params, "rb") as fh:
-            was = fh.read()
+
+        def stand_in():
+            with open(params, "w") as fh:
+                json.dump({"form_scale": 0.7,
+                           "elo_after_curves": {"k": 1.0}}, fh, indent=2)
+            with open(params, "rb") as fh:
+                return fh.read()
+
+        def dropped(rws, k):
+            stand_in()
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                moved = write_command(rws, [nm], k=k, path=path,
+                                      params=params)
+            with open(params) as fh:
+                left = json.load(fh)
+            return (moved and left == {"form_scale": 0.7}
+                    and "python3 tools/curves.py elo" in said.getvalue())
+
+        was = stand_in()
         with contextlib.redirect_stdout(io.StringIO()):
             moved = write_command(rows, [nm], k=1.0, path=path, params=params)
         with open(params, "rb") as fh:
             kept = not moved and fh.read() == was
-        said = io.StringIO()
-        with contextlib.redirect_stdout(said):
-            moved = write_command(rows, [nm], k=1.25, path=path, params=params)
-        with open(params) as fh:
-            left = json.load(fh)
-        gone = (moved and "elo_after_curves" not in left
-                and left == {"form_scale": 0.7}
-                and "python3 tools/curves.py elo" in said.getvalue())
-        check(kept and gone,
+        gone = dropped(rows, 1.25)
+        flipped = [dict(r, f={nm: -r["f"][nm]}) for r in rows]
+        gone_v = dropped(flipped, 1.25)
+        check(kept and gone and gone_v,
               f"`write` keeps elo_after_curves when no curve value moves: "
               f"{kept!s:<5} drops it and asks for `curves.py elo` when k "
-              f"moves: {gone}")
+              f"moves: {gone!s:<5} when a fitted value moves at the same "
+              f"k: {gone_v}")
     finally:
         for nm in names:
             BUCKETS.pop(nm, None)

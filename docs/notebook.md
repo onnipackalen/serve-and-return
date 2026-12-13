@@ -4553,3 +4553,25 @@ snapshot change) and all 136 golden hashes are as before; the hashes and
 `sitecheck.js` were regenerated and `sitecheck_selftest.py` passes. The
 site's one commit was amended in place, so the night still has one; its
 browser check has still not run (Next steps 0).
+
+**An independent check of the polish (same night).** Each claim re-run in an
+APFS clone of 7b4eb66. No code and no page still says the closing-line check
+sorts all three bands (the dated 2026-09-16 records do, as records): the
+site's `app.js`, its page files and every code and fitted file in its
+`model.json` match 7b4eb66, byte for byte. `curves.py write` on the final
+cache left `fitted_curves.json`, `fitted_params.json` and
+`data/player_traits.json` byte-identical. With 500 rows' `matches_28d` moved
+from 0 to 3 in the clone's `tools/residuals.json`, it refitted that curve (k
+still 1) and dropped the block with its message. Gates: nine of nine.
+`sitecheck_selftest.py`: ALL PASS. `sitecheck.js` holds
+`golden-hashes.json`'s 136 hashes, and 136 golden answers are on file. Every
+commit of the branch ends with the attribution line, none touches an ignored
+path, and nothing is pushed (`git ls-remote`: `main` only, in both
+repositories). One gap: the selftest moved only k, so a `write_command` that
+compared k alone passed it (tried). It now also writes at the same k with
+the covariate's sign flipped, which moves the fitted values and must drop
+the block; that mutation now fails the check. Three things go to the
+handoff: the site commit's message still names f473b99 (Next steps 0); the
+explainer has not been searched for the dropped band claim; and
+`elo_after_curves`' own note still says `write` drops it, until the next
+`curves.py elo` (both Known problems).
