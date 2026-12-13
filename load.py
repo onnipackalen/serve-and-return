@@ -646,16 +646,25 @@ def fill_ages(matches):
 # level fully onto the main-draw baseline.
 LEVEL_SERVE = {"C": 0.6109, "A": 0.6243, "G": 0.6242, "M": 0.6242}
 MAIN_SERVE = 0.6374
+# The qualifying round codes: THE list -- features.qc_days, tools/ta/build.py
+# and emit.py read this one.  Test membership, never a "Q" prefix: a QF is
+# main draw (features.qc_days took every Challenger QF out that way until
+# 2026-12-12).
 QUAL_ROUNDS = ("Q1", "Q2", "Q3", "Q4")
 
 
 def qual_day(m):
     """The day a supplement row is fitted at: tourney_date, except tour
     qualifying, which is played before its main draw and so counts from the
-    day before the event's start -- the last day of the rating a price at
-    that event reads (qc_records).  Every price that reads it is for a match
-    played on or after the start, so this leaks nothing (at most a same-day
-    overlap where a last qualifying round shares the draw's first day)."""
+    day before the event's start -- the last day of the rating a main-draw
+    price at that event reads (qc_records).  A main-draw match is played on
+    or after the start, so that leaks nothing (at most a same-day overlap
+    where a last qualifying round shares the draw's first day).  A
+    QUALIFYING price is the exception: every round of the event's
+    qualifying sits on this one day, so price.event_context prices a Q1-Q4
+    round from ratings that stop the day before it (start - 2).  Until
+    2026-12-12 it read them as of start - 1, the match being priced and the
+    winner's later rounds included."""
     from fit import to_day
     t = to_day(m.tourney_date)
     return t - 1 if m.level != "C" and m.rnd in QUAL_ROUNDS else t

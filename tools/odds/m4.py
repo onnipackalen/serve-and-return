@@ -69,6 +69,14 @@ def record(year, rows, buckets, joined, dropped):
     match count once); dropped counts the joined matches not scored, by
     DROPS key, so n + the drops = joined."""
     path = os.path.join(ROOT, "data", "market_check.json")
+    # the causes the page lists beside price.market_record's left_out
+    # (joined - n) must add up to it; checked here, where it holds by
+    # construction, rather than where the app reads the file
+    kept = {k: dropped[k] for k in DROPS if dropped.get(k)}
+    if len(rows) + sum(kept.values()) != joined:
+        sys.exit(f"m4: {len(rows):,} scored + {sum(kept.values()):,} dropped "
+                 f"({kept}) is not the {joined:,} joined -- a drop cause "
+                 f"outside DROPS? {path} not written")
     try:
         with open(path) as fh:
             cur = json.load(fh)
@@ -85,7 +93,7 @@ def record(year, rows, buckets, joined, dropped):
                     for b, v in buckets.items() if v},
         "joined": joined,
         "min_pts": B.MIN_PTS,
-        "dropped": {k: dropped[k] for k in DROPS if dropped.get(k)},
+        "dropped": kept,
         "computed": dt.date.today().isoformat(),
         "note": "walk-forward model before the residual curves and news, "
                 "against Pinnacle closing devigged proportionally; buckets "

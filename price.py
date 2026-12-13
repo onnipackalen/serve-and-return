@@ -89,8 +89,17 @@ UNRATED_DC = float(os.environ.get("TENNIS_UNRATED_DC")
 def davis_cup(tournament):
     """Is this event a Davis Cup tie?  The one test both the live price (the
     typed event) and the walk-forward (the archive's tourney_name) make, so
-    the two cannot key the unrated level differently (rule 19)."""
-    return str(tournament or "").strip().lower().startswith("davis cup")
+    the two cannot key the unrated level differently (rule 19).
+
+    Read off the name as the event matcher reads it (features.norm_event:
+    letters and digits only), so every spelling that resolves to a Davis
+    Cup event is one.  Until 2026-12-12 it was the raw text's prefix, and
+    "Davis-Cup Finals", "DavisCup WG2 ..." or a doubled space found the
+    event, its venue and its in-event update but priced an unrated player
+    at the pool centre (0.72 where the archive's spelling gave 0.90).
+    Every archive name keeps its flag."""
+    import features as F
+    return F.norm_event(str(tournament or "")).startswith("daviscup")
 
 
 def unrated_level(tournament, d=None):
@@ -294,6 +303,30 @@ def round_cap(rnd):
     return F.SEQ_ORDER.get(rnd, _QUAL_ORDER.get(rnd))
 
 
+def round_robin_only(rows, live):
+    """Does a DATED price's event code every match it logged RR?
+
+    Every Davis Cup tie does (2,641 rubbers of 2,641), the 2026 Davis Cup
+    Finals included, knockout ties and all, and so does the Laver Cup.  RR
+    sorts before every knockout round, so a knockout round's cap kept all of
+    them -- the rubber being priced and every later one -- where the walk
+    banks none: it banks a group only at the event's first knockout-coded
+    row, which never comes (backtest.walk_forward), and build() reads each
+    of them as a group match.  Until 2026-12-12 a dated `--round F` at the
+    2026 Davis Cup Finals banked the final itself, Musetti v Jodar 0.5653
+    where the walk prices 0.5017.  Such a price now gets the walk's
+    treatment: nothing banked (event_context), none of the event's rows in
+    the curve inputs (workload_inputs).
+
+    Dated only: a dated log holds the whole event, so "every row RR" says
+    the event has no knockout-coded row at all.  Live it says only that the
+    groups are all that has been played -- a Tour Finals before its
+    semi-finals, whose group the walk banks at the first SF -- so a live
+    price keeps the round's cap (a knockout price there banks the group, and
+    one at a running Davis Cup Finals the earlier ties)."""
+    return (not live) and bool(rows) and all(m.rnd == "RR" for m in rows)
+
+
 def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
                   rnd=None, surface=True):
     """How this event so far should move both players' ratings, before pricing.
@@ -302,11 +335,15 @@ def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
     `base` is the Book to PRICE FROM -- ratings that stop before the event
     started, whenever the event has logged anything; `why` says why nothing
     was banked when a run exists ("no serve stats", "historical", "group
-    stage"), else None.  `rnd` is the round being priced (normalise_round):
-    it decides whether this is a group match (features.group_match), and a
-    round with a place in the order caps what is banked at the rounds
-    before it, live or dated.  A dated price needs one to bank anything;
-    KO, or no round, is enough only live.
+    stage", "round robin only"), else None.  `rnd` is the round being
+    priced (normalise_round): it decides whether this is a group match
+    (features.group_match), and a round with a place in the order caps what
+    is banked at the rounds before it, live or dated.  A dated price needs
+    one to bank anything; KO, or no round, is enough only live.  A dated
+    price at an event that codes every match RR banks nothing whatever the
+    round (round_robin_only), and a qualifying round (Q1-Q4) never banks:
+    it prices from ratings that stop before the event's qualifying, which
+    load.qual_day fits at its start - 1.
 
     `surface` is the surface the price the shift lands on is computed on.
     A surface name, or True (the default), banks each match against its own
@@ -382,6 +419,24 @@ def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
     import features as F
     # live: the log holds only what has been played (features.event_rows)
     rows = F.event_rows(tournament, asof_day, live=book.live)
+    if rnd in _QUAL_ORDER:
+        # A QUALIFYING match.  load.qual_day fits an event's whole
+        # qualifying, every round alike, at its start - 1, the last day of
+        # Book.before(start) -- so a qualifying price prices from ratings
+        # that stop the day before that, or a dated one holds the match
+        # being priced and the winner's later rounds (until 2026-12-12:
+        # Gaubas v Sakamoto, Madrid 2026 Q2, 0.4020 with the match in the
+        # fit, 0.3823 without; the base held the match for all 790 tour
+        # qualifying matches of 2026 with stats, priced on any day from
+        # start - 1 to start + 10).  The start is the draw's, or,
+        # before the draw has logged anything, the players' own qualifying
+        # there (features.qc_event_start; a Book that stops before start - 1
+        # holds none of it).  The log holds no qualifying, so nothing is
+        # banked.
+        start = (min(F._day(m.tourney_date) for m in rows) if rows else
+                 F.qc_event_start(a_id, tournament, asof_day + 1)
+                 or F.qc_event_start(b_id, tournament, asof_day + 1))
+        return None, (book.before(start - 1) if start else book), None
     if not rows:
         return None, book, None
     # every pair at an event that has logged anything prices from the
@@ -395,6 +450,10 @@ def event_context(book, a_id, b_id, asof_day, tournament, weight=None,
     run = [m for m in rows if m.w_id in (a_id, b_id) or m.l_id in (a_id, b_id)]
     if F.group_match(rnd, rows):
         return None, base, ("group stage" if run else None)
+    if round_cap(rnd) is not None and round_robin_only(rows, book.live):
+        # dated, at an event that codes every match RR (a Davis Cup tie):
+        # no round orders them, and the walk banks none (round_robin_only)
+        return None, base, ("round robin only" if run else None)
     # LEAKAGE GUARD.  The archive dates a match by when its TOURNAMENT
     # started, not when the match was played, so "matches at this event
     # before today" cannot be expressed as a date filter -- every round of
@@ -554,6 +613,11 @@ def workload_inputs(a_id, b_id, asof_day, tournament, rnd, live, entry):
     (features.live_workload), and an opening-round price keeps none of the
     event's rows.  Live, an edition that started after asof_day counts
     (features.event_rows).
+
+    A dated price at an event that codes every match RR (a Davis Cup tie)
+    keeps none of its rows, whatever the round (round_robin_only): build()
+    reads each of them as a group match, without the group's others.  Until
+    2026-12-12 a knockout round kept them all, the rubber priced included.
     """
     import features as F
     if not tournament and live:
@@ -561,7 +625,9 @@ def workload_inputs(a_id, b_id, asof_day, tournament, rnd, live, entry):
     rows = (F.event_rows(tournament, asof_day, live=live)
             if tournament else [])
     start = min((F._day(m.tourney_date) for m in rows), default=None)
-    cap = round_cap(rnd)
+    # the cap event_context applies; none (every row dropped) where it
+    # banks none for want of an order
+    cap = None if round_robin_only(rows, live) else round_cap(rnd)
     if live and cap is None:
         return None, entry, start
     drop = {id(m) for m in rows
@@ -721,9 +787,17 @@ def cache_signature():
     Only the overrides W.build reads are signed: a shell carrying a sweep's
     or the harness's setting (TENNIS_MIN_PTS, TENNIS_POOL) must not
     re-derive, and overwrite, a file that setting cannot change.
+
+    The data are the archive's CSVs and manual_matches.csv (load.
+    _archive_stamp, the birthday table's key) and, on their own entry, the
+    qualifying/Challenger reconstruction W.build also reads (load.MANUAL_QC,
+    through qc_records and fit.name_map).  Until 2026-12-12 that file was
+    not signed, so a change to it alone, with no refit, left every dated
+    derivation in force on the old supplement.  It is not added to
+    _archive_stamp: the birthday table does not read it.
     """
     import weights as W
-    from load import _archive_stamp
+    from load import _archive_stamp, MANUAL_QC
 
     def stamp(p):
         try:
@@ -745,6 +819,7 @@ def cache_signature():
             "params": stamp(os.path.join(here, "fitted_params.json")),
             "data_asof": _DATA_END[0],
             "data": _archive_stamp(),
+            "supplement": stamp(MANUAL_QC),
             "env": sorted([k, os.environ[k]] for k in DERIVATION_ENV
                           if k in os.environ),
             "code": _CODE_HASH[0]}
@@ -1444,13 +1519,20 @@ def curve_effects():
 def market_record(path=None):
     """data/market_check.json (tools/odds/m4.py), with what the page quotes
     worked out: {season: {"n", "model", "closing", "gap", "computed", "note",
-    "buckets": [...]}}, or None without the file.
+    "joined", "dropped", "left_out", "buckets": [...]}}, or None without the
+    file.
 
     Each bucket -- matches where the model and the closing line differ by
     `lo` to `hi` points of probability (`hi` None: no upper end), widest
     first -- carries its own log losses, `gap` (model minus closing, nats per
     match) and `share`, its part of the season's whole gap (n * gap over the
     season's n * gap; the shares add to one).
+
+    `left_out` is how many of the `joined` matches were not scored, joined
+    minus n -- m4 counts each joined match once, scored or under one cause
+    in `dropped`, so the causes add up to it -- or None for a season scored
+    before m4 counted its drops.  Until 2026-12-12 the page worked it out
+    itself (k.joined - k.n), against the rule that it computes nothing.
     """
     path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "data", "market_check.json")
@@ -1473,7 +1555,8 @@ def market_record(path=None):
                          "closing": b["closing"], "gap": gap,
                          "share": b["n"] * gap / whole if whole else None})
         rows.sort(key=lambda r: -(r["lo"] if r["lo"] is not None else -1))
-        out[season] = dict(s, buckets=rows)
+        left = s["joined"] - s["n"] if s.get("joined") is not None else None
+        out[season] = dict(s, buckets=rows, left_out=left)
     return out
 
 
@@ -1822,12 +1905,14 @@ def band_workload(a_id, b_id, asof_day, tournament=None, detail=None,
 
 
 def round_moved(book, a_id, b_id, tournament, rnd, ev, cadj, entry=None,
-                surface=None, use_curves=True):
+                surface=None, use_curves=True, base=None):
     """Did the round move this price?  True when the in-event update (`ev`,
-    event_context's) or the curve adjustment (`cadj`, curve_adjustment's)
+    event_context's), the ratings it prices from (`base`, event_context's,
+    when given) or the curve adjustment (`cadj`, curve_adjustment's)
     differs from what the same price gives with no round: the group rule
-    fired on it, or its cap kept or dropped logged rounds.  report() lists
-    the round under "moved the number" only then.
+    fired on it, its cap kept or dropped logged rounds, or a qualifying
+    round priced from ratings that stop before the event's qualifying.
+    report() lists the round under "moved the number" only then.
 
     Until 2026-12-12 it was listed whenever the price came from ratings
     before the event: a dated price with KO, which banks nothing, said the
@@ -1838,8 +1923,9 @@ def round_moved(book, a_id, b_id, tournament, rnd, ev, cadj, entry=None,
         return False
     # banked on the same path as `ev` (live_inputs passes the price's
     # surface), so only the round can make the two differ
-    if event_context(book, a_id, b_id, book.asof, tournament,
-                     surface=surface)[0] != ev:
+    ev0, base0, _why = event_context(book, a_id, b_id, book.asof, tournament,
+                                     surface=surface)
+    if ev0 != ev or (base is not None and base0.asof != base.asof):
         return True
     if not use_curves:
         return False
@@ -2036,6 +2122,13 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
            "priced without its group's other results, as the walk-forward "
            "does (it cannot tell their order); for a knockout match give "
            "the round (--round SF; `round SF` at the prompt)")
+    elif ev_why == "round robin only":
+        # a dated knockout round at an event that codes every match RR (a
+        # Davis Cup tie): no round orders its matches (round_robin_only)
+        p_("  in-event                  not applied: every match this event "
+           "logged is coded RR (a Davis Cup tie), so no round can say which "
+           "came first -- priced as the walk-forward prices it, with none "
+           "of them banked")
     if detail:
         wa, wb, adj_a, adj_b = detail
         for nm, w, ad in ((an, wa, adj_a), (bn, wb, adj_b)):
@@ -2135,7 +2228,8 @@ def report(book, a, b, surface=None, best_of=3, form_scale=None,
     if r["curve_adj"]:
         live.append("residual curves")
     if round_moved(book, a["id"], b["id"], tournament, rnd, ev, cadj,
-                   entry=entry, surface=surface, use_curves=use_curves):
+                   entry=entry, surface=surface, use_curves=use_curves,
+                   base=base):
         # the round decided which of the event's logged matches the price
         # saw (group or knockout, and which rounds came first)
         live.append(f"round={rnd}")
@@ -2636,6 +2730,16 @@ def _gate():
     every later round -- and no round, or KO, banks nothing.  A Book built
     for a date is never live, and never says the refresh is overdue.
 
+    Dated all-RR: the newest event that codes every match RR (a Davis Cup
+    tie), its last pair priced dated at QF, SF and F.  Nothing may be
+    banked and none of its rows may reach the curve log, as the walk banks
+    none (round_robin_only).
+
+    Dated qualifying: the newest tour qualifying match with serve stats,
+    priced dated the day before the draw and two days into it.  The
+    ratings must stop before its qualifying, which load.qual_day fits at
+    the event's start - 1.
+
     Older weights: the knockout event priced live from a Book whose ratings
     stop the day before it began, as weights.json does between update.py
     and the refit.  It must bank what the shipped Book banks, and the curve
@@ -2648,6 +2752,10 @@ def _gate():
     (backtest.records); a dated price the day before must not see it.
 
     Rounds: the spellings normalise_round takes, and some it must refuse.
+
+    Davis Cup: the unrated level's test (davis_cup) on spellings the event
+    matcher resolves alike, and on every Davis Cup name in the log.  Cache
+    signature: every match file a dated derivation reads is signed.
     """
     import features as F
     book = Book()
@@ -2761,6 +2869,68 @@ def _gate():
         print(f"  {'dated knockout':<16} {where}: {who} at {rnd}, banked "
               f"{got[a]}+{got[b]} (the rounds before it); no round or KO "
               f"banks none; a dated Book is not live")
+    rro = newest(lambda ms: all(m.rnd == "RR" for m in ms))
+    if rro:
+        # a DATED knockout round at an event that codes every match RR (a
+        # Davis Cup tie, the 2026 Davis Cup Finals): RR sorts before every
+        # knockout round, so until 2026-12-12 its cap kept them all, the
+        # rubber priced and every later one, in the bank and the curve log,
+        # where the walk banks none (round_robin_only).  The dated knockout
+        # case above is the Tour Finals, whose SF and F are coded, so it
+        # could not see this
+        m = rro[-1]
+        a, b = m.w_id, m.l_id
+        tname, start = rro[0].tname, F._day(rro[0].tourney_date)
+        where = f"{tname} {rro[0].tourney_date[:4]}"
+        who = f"{book.names.get(a, a)} v {book.names.get(b, b)}"
+        dated = Book(weights=book.w)
+        ids = {id(x) for x in F.event_rows(tname, start + 2)}
+        wrong = []
+        for r in ("QF", "SF", "F"):
+            ev, _b, why = event_context(dated, a, b, start + 2, tname, rnd=r)
+            log = workload_inputs(a, b, start + 2, tname, r, False, None)[0]
+            kept = sum(1 for x in log if id(x) in ids)
+            if ev or kept or why != "round robin only":
+                wrong.append(f"{r}: {len(ev or {})} shifted, why {why!r}, "
+                             f"{kept} of its rows in the curve log")
+        if wrong:
+            print(f"  FAIL dated knockout {who} at {where}, which codes every "
+                  f"match RR: {'; '.join(wrong)} -- the walk banks none")
+            bad += 1
+        else:
+            print(f"  {'dated all-RR':<16} {where}: {who} at QF, SF, F banks "
+                  f"none and keeps none of its rows, as the walk")
+    # a dated QUALIFYING price: load.qual_day fits an event's whole
+    # qualifying at its start - 1, so the ratings a qualifying price reads
+    # must stop before that day -- once the draw has logged (start + 2) and
+    # before it has (start - 1) -- or they hold the match being priced
+    from load import load as _load, qual_day, QUAL_ROUNDS
+    qs = [m for m in _load(int(F._ymd(book.asof - 730)[:4]), None,
+                           qual_chall=True)[0]
+          if m.level != "C" and m.rnd in QUAL_ROUNDS and m.has_stats]
+    if qs:
+        q = max(qs, key=lambda m: (m.tourney_date, m.rnd))
+        start = F._day(q.tourney_date)
+        where = f"{q.tname} {q.tourney_date[:4]}"
+        who = (f"{book.names.get(q.w_id, q.w_id)} d. "
+               f"{book.names.get(q.l_id, q.l_id)}")
+        dated = Book(weights=book.w)
+        qbad = [(o, b.asof) for o in (-1, 2)
+                for b in [event_context(dated, q.w_id, q.l_id, start + o,
+                                        q.tname, rnd=q.rnd)[1]]
+                if b.asof >= qual_day(q)]
+        for o, asof in qbad:
+            print(f"  FAIL dated {q.rnd} {who} at {where} (day {start}{o:+d})"
+                  f": ratings as of day {asof} hold it (fitted at day "
+                  f"{qual_day(q)})")
+        bad += len(qbad)
+        if not qbad:
+            print(f"  {'dated qualifying':<16} {where}: {who} at {q.rnd}, "
+                  f"ratings stop before its qualifying (day {qual_day(q)}), "
+                  f"priced the day before the draw and two days into it")
+    else:
+        print("  dated qualifying: no tour qualifying with serve stats on "
+              "file in the last two seasons, not checked")
     if ko:
         # weights.json OLDER than the event: update.py has logged it, the
         # refit has not run yet.  A live Book whose ratings stop the day
@@ -2884,6 +3054,47 @@ def _gate():
         print(f"  {'rounds':<16} final, ' sf', quarter final, group, KO ... "
               f"read; xyz, R1 refused")
     bad += rbad
+    # the Davis Cup unrated level, keyed on the name as the event matcher
+    # reads it: until 2026-12-12 a spelling that found the event lost it
+    dbad = [t for t, want in (
+        ("Davis Cup Finals", True), ("Davis-Cup Finals", True),
+        ("Davis  Cup Finals", True), ("davis cup finals", True),
+        ("Davis\u00a0Cup WG2 R1: UKR vs CYP", True),
+        ("DavisCup WG2 R1: UKR vs CYP", True), ("Laver Cup", False),
+        ("Paris Masters", False), ("", False), (None, False))
+        if davis_cup(t) != want]
+    # and every name the log spells the archive's way keeps it (the walk's)
+    dbad += sorted({m.tname for m in F.match_log()
+                    if m.tname.strip().lower().startswith("davis cup")
+                    and not davis_cup(m.tname)})[:3]
+    if dbad:
+        print(f"  FAIL davis_cup() reads {dbad!r} the wrong way: the unrated "
+              f"level would differ from the event the name resolves to")
+        bad += 1
+    else:
+        print(f"  {'Davis Cup':<16} the unrated level keyed on the name as the "
+              f"event matcher reads it (Davis-Cup, DavisCup, a doubled space)")
+    # every match file a dated derivation reads is signed (cache_signature):
+    # until 2026-12-12 the qualifying/Challenger reconstruction was not, so
+    # a cached derivation outlived a change to it alone
+    import glob
+    from load import DATA_DIR, MANUAL, MANUAL_QC
+    sig = cache_signature()
+    signed = {e[0] for e in sig["data"]}
+    if sig.get("supplement") is not None:
+        signed.add(os.path.basename(MANUAL_QC))
+    need = {os.path.basename(p) for p in
+            glob.glob(os.path.join(DATA_DIR, "atp_matches_*.csv"))
+            + [MANUAL, MANUAL_QC] if os.path.exists(p)}
+    if need - signed:
+        print(f"  FAIL cache_signature does not sign "
+              f"{sorted(need - signed)[:5]}: a dated derivation reads them, "
+              f"and would outlive a change to them")
+        bad += 1
+    else:
+        print(f"  {'cache signature':<16} signs all {len(need)} match files a "
+              f"dated derivation reads, the qualifying/Challenger "
+              f"reconstruction among them")
     if not cases:
         print("  FAIL no event with serve stats in the log")
         bad += 1

@@ -10,7 +10,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))))
 from parse_frag import parse
 from recon import solve, best, games
-from load import DATA_DIR, MANUAL, NoData
+# QUAL_ROUNDS: the qualifying round codes, the one list load, features
+# (the workload's qualifying/Challenger table) and emit read
+from load import DATA_DIR, MANUAL, NoData, QUAL_ROUNDS
 
 S = os.path.dirname(os.path.abspath(__file__))
 FRAGS = os.path.join(S, "frags")
@@ -108,7 +110,6 @@ def level_of(t):
 
 
 MAIN_ROUNDS = {"R128", "R64", "R32", "R16", "QF", "SF", "F", "RR", "BR"}
-QUAL_ROUNDS = {"Q1", "Q2", "Q3", "Q4"}
 CH_MARK = re.compile(r"\bCH\b")
 
 
@@ -159,7 +160,8 @@ def qc_level(t, rnd):
     if is_futures(t) or t.strip().startswith("Davis Cup"):
         return None
     if is_challenger(t):
-        return ("C", 3) if rnd in MAIN_ROUNDS | QUAL_ROUNDS else None
+        return ("C", 3) if (rnd in MAIN_ROUNDS
+                            or rnd in QUAL_ROUNDS) else None
     if rnd in QUAL_ROUNDS and is_main_tour(t):
         lev = level_of(t)[0]
         return (lev, 3) if lev in ("A", "M", "G") else None

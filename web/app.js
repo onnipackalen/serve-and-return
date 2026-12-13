@@ -1109,7 +1109,8 @@ async function loadAbout() {
   const ac = h.elo_after_curves || {};
   const curved = k => ac[k] && num(ac[k].margin) ?
     `; with the residual curves, the price that ships ${ac[k].margin >= 0 ? 'beats it' : 'trails it'} by ${Math.abs(ac[k].margin).toFixed(4)} nats (t ${Math.abs(ac[k].t).toFixed(1)}, ${Math.abs(ac[k].t_week).toFixed(1)} by week)` : '';
-  // the joined matches the market check leaves out, and why (tools/odds/m4.py)
+  // the joined matches the market check leaves out, and why
+  // (tools/odds/m4.py); the count is price.market_record's left_out
   const why = { under_min_pts: k => `with a player under ${fmt.n(k.min_pts ?? 1500)} service points`,
                 walkover: () => 'walkovers', no_stats: () => 'without usable serve stats',
                 no_price: () => 'without a closing price',
@@ -1117,7 +1118,7 @@ async function loadAbout() {
   const dropped = k => {
     const parts = Object.entries(k.dropped || {}).filter(([, c]) => c)
       .map(([r, c]) => `${fmt.n(c)} ${why[r] ? why[r](k) : esc(r)}`);
-    return num(k.joined) && parts.length ? `; of ${fmt.n(k.joined)} joined, ${fmt.n(k.joined - k.n)} are left out: ${parts.join(', ')}` : '';
+    return num(k.joined) && num(k.left_out) && parts.length ? `; of ${fmt.n(k.joined)} joined, ${fmt.n(k.left_out)} are left out: ${parts.join(', ')}` : '';
   };
   // price.market_record: each season's gap and, per disagreement bucket,
   // that bucket's share of it -- worked out in Python, printed here

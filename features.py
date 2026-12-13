@@ -144,7 +144,12 @@ def row(feats, m, pid):
 # ~4,000 a season since 2022), so a count that includes it means different
 # things in different years, and it carries none of the gain: leaving it out
 # is -0.00002 (t 0.4).  Tour-level qualifying and Challenger main draws
-# count.
+# count.  Qualifying is the round codes in load.QUAL_ROUNDS (Q1-Q4), the
+# one list tools/ta/build.py and emit.py read too.  Until 2026-12-12 the
+# test was a "Q" prefix, which also took every Challenger QUARTER-FINAL out
+# (10,449 of the 83,762 Challenger main-draw rows since 2011; 6,886 of the
+# 66,832 build() player-rows on the 2015+ match log read a different
+# matches_28d), and the numbers above were measured with that.
 #
 # These matches join nothing else -- not the run at this event, not
 # form_spw, not the injury marks -- and build() and live_workload read them
@@ -164,10 +169,12 @@ def qc_days():
     those rows."""
     global _QC_LOADED
     if not _QC_LOADED:
-        from load import load
+        from load import load, QUAL_ROUNDS
         per = {}
         for m in load(QC_Y0, None, qual_chall=True)[0]:
-            if m.level == "C" and m.rnd.startswith("Q"):
+            # the qualifying round codes, never a "Q" prefix: a Challenger
+            # QF is main draw and counts
+            if m.level == "C" and m.rnd in QUAL_ROUNDS:
                 continue
             # a tour-level qualifying row is dated, and named, as its event
             # (qc_event_start reads the event's start off it)
@@ -204,19 +211,30 @@ def qc_last(pid, hi):
     return v[i - 1] if i else None
 
 
-def qc_event_start(pid, tournament, asof_day):
+def qc_event_start(pid, tournament, asof_day, live=False):
     """The start day of the edition of `tournament` that began in the 21
     days up to asof_day (event_rows' window), read off this player's own
     qualifying there -- the archive dates qualifying as its event -- or
     None if he played none.  Only tour-level qualifying is read: a
-    Challenger can share a tour event's venue key ("Lyon CH", "Lyon")."""
+    Challenger can share a tour event's venue key ("Lyon CH", "Lyon").
+
+    `live` (event_rows' flag): an edition that started up to 21 days AFTER
+    asof_day counts too -- a live Book's asof_day is weights.json's day,
+    which can predate the event while his qualifying there is on file
+    (update.py run, the refit not yet).  Until 2026-12-12 it did not, so a
+    qualifier's or lucky loser's live opening round fell back to asof_day
+    and his matches_28d, form_spw, rest and layoff were cut on windows
+    build() never uses (24 of 803 such rows since 2025 at start - 1, 505 at
+    start - 7).  Bounded, unlike event_rows, because this table is never cut
+    at a price's day the way a live log is: on history it holds the next
+    edition's qualifying too."""
     from bisect import bisect_left, bisect_right
     v = qc_days().get(pid)
     ev = _QC_EV.get(pid)
     if not v or not ev or len(ev) != len(v) or not tournament:
         return None
     k = event_key(tournament)
-    for i in range(bisect_right(v, asof_day) - 1,
+    for i in range(bisect_right(v, asof_day + (21 if live else 0)) - 1,
                    bisect_left(v, asof_day - 21) - 1, -1):
         if ev[i] and event_key(ev[i]) == k:
             return v[i]
@@ -861,7 +879,9 @@ def live_workload(pid, asof_day, tournament=None, matches=None, entry=None,
         # nothing of the event logged yet: a qualifier's own qualifying
         # there, which the archive dates as the event, still says when it
         # started, so his opening round is anchored where build() anchors it
-        start = qc_event_start(pid, tournament, asof_day)
+        # -- live, also an edition that started after asof_day, as
+        # event_rows(live=True) admits one
+        start = qc_event_start(pid, tournament, asof_day, live=live)
     if start is not None:
         ref = start
     else:
@@ -1190,6 +1210,48 @@ def recent(matches, pid, limit=10):
 
 # ------------------------------------------------------------------- gate
 
+def _gate_qc_table():
+    """The qualifying/Challenger table (qc_days) holds what its rule says,
+    player by player: every tour-level qualifying match and every
+    Challenger MAIN-DRAW match -- a round in SEQ_ORDER, the quarter-final
+    among them -- and no Challenger qualifying.
+
+    The live-versus-build legs cannot see a wrong rule here: both paths
+    read this one table.  Until 2026-12-12 the rule was a "Q" prefix,
+    which also took every Challenger quarter-final out (10,449 rows since
+    2011), and every gate passed.  This restates the rule by the draw's
+    round codes rather than the qualifying ones, so a prefix test, or a
+    Challenger round code the table does not expect, fails it.  Returns
+    the number of failures (0 or 1)."""
+    from collections import Counter
+    from load import load
+    want, kept, left = Counter(), Counter(), Counter()
+    for m in load(QC_Y0, None, qual_chall=True)[0]:
+        if m.level != "C" or m.rnd in SEQ_ORDER:
+            want[m.w_id] += 1
+            want[m.l_id] += 1
+            if m.level == "C":
+                kept[m.rnd] += 1
+        else:
+            left[m.rnd] += 1
+    got = {pid: len(v) for pid, v in qc_days().items()}
+    off = sorted(p for p in set(want) | set(got)
+                 if want.get(p, 0) != got.get(p, 0))
+    print(f"  qualifying/Challenger table: {sum(got.values()):,} "
+          f"player-matches since {QC_Y0}; Challenger main draw counted "
+          f"({', '.join(f'{r} {n:,}' for r, n in sorted(kept.items()))}), "
+          f"its qualifying left out "
+          f"({', '.join(f'{r} {n:,}' for r, n in sorted(left.items()))})")
+    if off:
+        print(f"  FAIL {len(off):,} players' qualifying/Challenger counts "
+              f"are not the rule's (tour qualifying and the Challenger main "
+              f"draw), e.g. "
+              + ", ".join(f"{p}: {got.get(p, 0)} not {want.get(p, 0)}"
+                          for p in off[:3]))
+        return 1
+    return 0
+
+
 def _gate_opening_rounds(matches, feats, opener, per_group=40):
     """Opening rounds priced the way a live price sees them before the
     player's first match here: from the log of EARLIER events only.
@@ -1208,7 +1270,13 @@ def _gate_opening_rounds(matches, feats, opener, per_group=40):
         later the three must agree too;
       * the day before the start nothing anchors his window, so only his
         last match before the event is comparable, and it must be
-        build()'s: the event's own qualifying counts in neither path.
+        build()'s: the event's own qualifying counts in neither path;
+      * a LIVE price a day and three days before the start -- weights.json
+        older than the event, his qualifying here on file -- is anchored at
+        the start all the same (qc_event_start's live flag), so
+        matches_28d, form_spw, days_rest and comeback must be build()'s.
+        Until 2026-12-12 it fell back to asof_day, and nothing here priced
+        live.
     Rows are drawn evenly over the seasons the qualifying/Challenger table
     covers.  Returns the number of failures (0 or 1)."""
     from bisect import bisect_left, bisect_right
@@ -1260,10 +1328,25 @@ def _gate_opening_rounds(matches, feats, opener, per_group=40):
                     fails.append((m.tourney_date, m.tname, m.rnd, pid, off,
                                   {k: (f[k], lw[k]) for k in
                                    ("matches_28d", "days_rest", "comeback")}))
+            if rows_ is not qual:
+                continue
+            # live, on weights.json older than the event: his qualifying
+            # here anchors the windows at the start, as build() does
+            ks = ("matches_28d", "form_spw", "days_rest", "comeback")
+            for off in (-1, -3):
+                lw = live_workload(pid, d + off, m.tname, earlier,
+                                   rnd=m.rnd, live=True)
+                checked += 1
+                if not all((f[k] is None) == (lw[k] is None)
+                           and (f[k] is None or abs(f[k] - lw[k]) < 1e-9)
+                           for k in ks):
+                    fails.append((m.tourney_date, m.tname, m.rnd, pid,
+                                  f"live {off:+d}",
+                                  {k: (f[k], lw[k]) for k in ks}))
     print(f"  opening rounds priced from earlier events only, live vs build: "
           f"{checked - len(fails):,}/{checked:,} agree "
           f"({len(qual)} qualifiers/lucky losers at the start -1/0/+1/+2 "
-          f"days, {len(other)} others at the start)")
+          f"days and live at -1/-3, {len(other)} others at the start)")
     if fails:
         for x in fails[:5]:
             print(f"    {x}")
@@ -1353,6 +1436,7 @@ def _gate(matches):
         # each priced from the log as it stood before it (_gate_live)
         bad += _gate_live(matches, feats)
 
+    bad += _gate_qc_table()
     bad += _gate_opening_rounds(matches, feats, opener)
 
     print(f"  {len(feats):,} player-match rows derived")

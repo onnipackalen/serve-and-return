@@ -2,8 +2,9 @@
 
     python3 tools/eloterm.py                     # the cache's own elo_p
     python3 tools/eloterm.py --late              # also an Elo that has not
-                                                 # seen same-day qualifying
-                                                 # (or Challengers)
+                                                 # seen its own event's
+                                                 # qualifying (or a same-day
+                                                 # Challenger)
     python3 tools/eloterm.py --cache PATH        # another residual cache
 
 No walk.  The cache carries the walk-forward Elo of every match (elo_p:
@@ -27,7 +28,8 @@ mean change in log loss (new minus the curves alone, nats: negative is
 better), the naive paired t and the t clustered by event-week, both with
 the sign of the change.  Subsets: matches with a qualifier, wild card or
 lucky loser on either side (Elo has read the event's qualifying rounds,
-which carry the main draw's date) against the rest, and the knockout
+which load.qual_day dates the day before the event's start, so before its
+main draw) against the rest, and the knockout
 matches alone (no round-robin or bronze rows: Elo updates on a group in
 file order, the walk banks it after the group).  After the table, the
 share of each gain that sits on the Q/WC/LL matches, per scheme: it is
@@ -35,9 +37,15 @@ not one number (on the 2026-12-12 caches 54-80% on roll4 and fwd, 17-22%
 on bwd, where the rest carries t -2.5 to -3.8), so read it from the run,
 not from here.
 
---late recomputes Elo from the records with each day's supplement walked
-AFTER that day's main-draw matches, so no price has seen its own event's
-qualifying, nor a Challenger dated the same day.  That is a current
+--late recomputes Elo from the records with the supplement walked AFTER
+the main draw it would otherwise precede: tour qualifying half a day after
+its EVENT'S start (load.qual_day dates it the day before), every other row
+half a day after its own date, so no price has seen its own event's
+qualifying, nor a Challenger dated the same day.  Until 2026-12-12 every
+row went half a day after its own date, which once qual_day moved tour
+qualifying to start - 1 still put it before the draw: the late Elo equalled
+the standard one on every match, and the control could not fail.  It now
+stops with an error if the two are equal.  That is a current
 supplement minus same-event qualifying: it still learns from every
 qualifying and Challenger match of earlier days, which a live Elo cannot
 while the feed carries none (the output says where the supplement on disk
@@ -239,17 +247,31 @@ def late_elo(pairs, cache_elo):
         sys.exit(f"  {sum(i is None for i in ix)} cached matches are not in "
                  "the records -- rebuild the cache (curves.py build)")
     std = np.asarray(B.elo_baseline(recs, k=k, supp=supp))[ix]
-    # the same supplement, each row half a day later: elo_baseline orders a
-    # day's rows by day first, so these now follow that day's main draw
+    # the same supplement, each row after the main draw it would otherwise
+    # precede (elo_baseline orders by day first): a Challenger half a day
+    # after its own date, tour qualifying half a day after its EVENT'S
+    # START -- load.qual_day dates it the day before, so half a day after
+    # that would still precede the draw.  Supplement rows carry no level or
+    # round, so tour qualifying is keyed by (day, winner, loser) from the
+    # load() qc_records reads; no Challenger row shares a key with one
+    from load import load, qual_day, QUAL_ROUNDS
+    tq = {(qual_day(m), m.w_id, m.l_id)
+          for m in load(y0, None, qual_chall=True)[0]
+          if m.level != "C" and m.rnd in QUAL_ROUNDS}
     late = np.asarray(B.elo_baseline(
-        recs, k=k, supp=[(r[0] + 0.5,) + tuple(r[1:]) for r in supp]))[ix]
+        recs, k=k, supp=[(r[0] + (1.5 if (r[0], r[1], r[2]) in tq else 0.5),)
+                         + tuple(r[1:]) for r in supp]))[ix]
     diff = np.abs(std - np.asarray(cache_elo)).max()
     print(f"  Elo recomputed from {y0} at K={k:g}: standard vs the cache's "
           f"elo_p, max |diff| {diff:.1e}"
           + ("" if diff < 1e-9 else "  -- NOT the cache's Elo, so the late "
              "line compares unlike Elos"))
-    print(f"  the late Elo differs from it on "
-          f"{int((np.abs(late - std) > 1e-12).sum()):,} of {len(ix):,} matches")
+    moved = int((np.abs(late - std) > 1e-12).sum())
+    print(f"  the late Elo differs from it on {moved:,} of {len(ix):,} matches")
+    if supp and not moved:
+        sys.exit("  the late Elo equals the standard one: --late holds "
+                 "nothing back (has the supplement's dating changed? "
+                 "load.qual_day)")
     return late
 
 
@@ -294,9 +316,9 @@ def main():
           "equals the cache's for a sample of matches (rules 19 and 28).\n")
     print("What a live Elo could know.  Every line above learns from the\n"
           "qualifying and Challenger supplement up to the match.  term_late\n"
-          "(--late) holds back only the same day's rows, an event's own\n"
-          "qualifying among them: a current supplement minus same-event\n"
-          "qualifying, not the live feed.")
+          "(--late) holds back only an event's own qualifying (dated the day\n"
+          "before its start) and the same day's Challengers: a current\n"
+          "supplement minus same-event qualifying, not the live feed.")
     end = supplement_end(pairs)
     last = max(w["day"] for w, _l in pairs)
     if end is not None and last - end > 14:
