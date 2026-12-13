@@ -984,6 +984,9 @@ if __name__ == "__main__":
         # dropped it after the backtest step and the final gate caught the
         # shipped weights.json disagreeing with the harness
         "prior_evidence": W.PRIOR_EVIDENCE,
+        # what each surface's contrast is taken against (review #115);
+        # "all" is every surface against all the others
+        "surface_pool": W.surface_pool_spec(W.SURFACE_POOL),
         # not fitted here: every match it moves is below MIN_PTS (an
         # unrated player at a Davis Cup tie, review #50) -- carried through
         "unrated_dc": P.UNRATED_DC,

@@ -122,6 +122,57 @@ LONG_YEARS = int(os.environ.get("TENNIS_LONG_YEARS") or _FP.get("long_years", 12
 # Adding the recent shift back on top flipped that to t = +4.54.  The
 # backtest has always done this; live pricing did not until 2026-09-11.
 CARRY_CAP = float(os.environ.get("TENNIS_CARRY_CAP") or _FP.get("carry_cap", 0.05))
+# What each surface's CONTRAST is taken against (review #115).  A player's
+# surface rating is his on-surface record shrunk toward his rating on the
+# OTHER surfaces plus the tour's mean offset (derive_surface_weights), and
+# "other" was every other surface pooled: for grass, hard + clay + carpet,
+# so a player with little grass and much clay had his grass rating pulled
+# toward what is mostly his clay rating, clay being the surface least like
+# grass.  SURFACE_POOL names, per surface, the
+# surfaces its contrast is taken against; a surface it does not name keeps
+# all the others.  "all" (the default) is every surface against all the
+# others, the derivation before this knob byte for byte.
+#     Grass:Hard+Carpet                    grass against hard and carpet
+#     Grass:Hard+Carpet,Clay:Hard+Carpet   and clay against them as well
+# One pool feeds the off-surface fit AND its n_eff, so a shrinkage weight
+# always matches the rating it shrinks toward.
+CONTRAST_SURFACES = ("Hard", "Clay", "Grass", "Carpet")
+
+
+def parse_surface_pool(spec):
+    """'Grass:Hard+Carpet,Clay:Hard+Carpet' -> {'Grass': ('Hard', 'Carpet'),
+    'Clay': ('Hard', 'Carpet')}; 'all' or '' -> {}.  Names in any case.  A
+    name that is not a surface, a surface in its own pool, or one named
+    twice is an error: a typo would empty the pool, and a surface with no
+    pool loses its weights without a word."""
+    canon = {s.lower(): s for s in CONTRAST_SURFACES}
+    text = (spec or "").strip()
+    if text.lower() in ("", "all"):
+        return {}
+    out = {}
+    for part in text.split(","):
+        head, sep, tail = part.partition(":")
+        surf = canon.get(head.strip().lower())
+        pool = tuple(canon.get(x.strip().lower()) for x in tail.split("+"))
+        if (not sep or surf is None or surf in out or None in pool
+                or surf in pool or len(set(pool)) < len(pool)):
+            raise ValueError(
+                f"surface_pool {spec!r}: expected 'all' or comma-separated "
+                f"entries like 'Grass:Hard+Carpet', each surface named once "
+                f"and not in its own pool (surfaces: "
+                f"{', '.join(CONTRAST_SURFACES)})")
+        out[surf] = pool
+    return out
+
+
+def surface_pool_spec(pools):
+    """parse_surface_pool's inverse: what backtest.py writes back."""
+    return (",".join(f"{s}:{'+'.join(p)}" for s, p in pools.items())
+            if pools else "all")
+
+
+SURFACE_POOL = parse_surface_pool(os.environ.get("TENNIS_SURFACE_POOL")
+                                  or _FP.get("surface_pool", "all"))
 # The TENNIS_* environment overrides above (and TENNIS_REFIT_DAYS in
 # backtest.py, TENNIS_AGE_KNOTS in ratings.py) exist for tools/knobsweep.py,
 # which runs one walk-forward per value in a subprocess and pairs them.
@@ -281,8 +332,9 @@ def derive_surface_weights(per_surface, per_other, neff_surf, neff_other,
                            tau_min_n=3000):
     """Per-player, per-surface ability, empirical Bayes.
 
-    Deviations are (this surface) minus (ALL OTHER surfaces) -- never minus
-    the overall rating, which CONTAINS the surface matches.  Correlated
+    Deviations are (this surface) minus (the OTHER surfaces: all of them, or
+    the pool SURFACE_POOL names for it) -- never minus the overall rating,
+    which CONTAINS the surface matches.  Correlated
     estimates overstate the sampling variance and drive the estimated
     population spread to exactly zero, which is what happened on the first
     attempt.  Two disjoint samples give Var(d) = v1 + v2 honestly.
@@ -499,16 +551,24 @@ def derive(recs, asof_day, supp=(), half_life=None, prior_weight=None,
     # age-decayed: it measures a stable trait, and shortening a long-window
     # quantity to chase current form is the mistake this project already
     # made once (rule 8).
+    #
+    # Each surface is contrasted with the surfaces SURFACE_POOL names for it,
+    # else with all the others, and the SAME pool gives the off-surface
+    # rating and its n_eff below.  Filtered in per_surf's order, so "all"
+    # is the old pool record for record.
     per_surf = defaultdict(list)
     for r in long_:
         per_surf[r[R_SURF]].append(r[:7])
-    per_book, per_other = {}, {}
+    per_book, per_other, other_recs = {}, {}, {}
     for surf, rs in per_surf.items():
         if len(rs) < 400:
             continue
-        rest = [r for sf, xs in per_surf.items() if sf != surf for r in xs]
+        keep = SURFACE_POOL.get(surf)
+        rest = [r for sf, xs in per_surf.items()
+                if sf != surf and (keep is None or sf in keep) for r in xs]
         if len(rest) < 400:
             continue
+        other_recs[surf] = rest
         # NEAR-UNSHRUNK on purpose: prior_weight=300 compresses the
         # deviations while the noise floor stays unshrunk, which drives the
         # estimated population spread to zero.  Shrinkage is applied
@@ -523,8 +583,6 @@ def derive(recs, asof_day, supp=(), half_life=None, prior_weight=None,
         per_book[surf] = {"serve": ss, "ret": rr, "den": dd}
         per_other[surf] = {"serve": os_, "ret": orr, "den": od}
         conv += [i1["converged"], i2["converged"]]
-    other_recs = {sf: [r for g, rs in per_surf.items() if g != sf for r in rs]
-                  for sf in per_book}
     neff_s = effective_n(per_surf, asof_day, SURFACE_HALF_LIFE)
     neff_o = effective_n(other_recs, asof_day, SURFACE_HALF_LIFE)
     surfw, tau = derive_surface_weights(per_book, per_other, neff_s, neff_o)
@@ -640,6 +698,12 @@ def build(asof_day, years=None, half_life=None, prior_weight=None,
                   f"return tau {e['ret']['tau']:.4f} "
                   f"(mean {e['ret']['mu']:+.4f})   "
                   f"[{e['n_strong']} well-measured players]")
+        print("  each against "
+              + ("all the other surfaces" if not SURFACE_POOL else
+                 "; ".join(f"{s}: {' + '.join(p)}"
+                           for s, p in SURFACE_POOL.items())
+                 + "; the rest: all the others")
+              + " (surface_pool)")
     return data
 
 

@@ -10,6 +10,7 @@
     TENNIS_PRIOR_MODE=age python3 tools/knobsweep.py run prior_age 1,0 0.5,0 0,0
     TENNIS_MIN_PTS=300 python3 tools/knobsweep.py run prior_evidence 150 500 1500
     TENNIS_MIN_PTS=0 python3 tools/knobsweep.py run unrated_dc 0 0.02 0.05
+    python3 tools/knobsweep.py run surface_pool Grass:Hard+Carpet Grass:Hard+Carpet,Clay:Hard+Carpet
     python3 tools/knobsweep.py compare surface_hl
 
 unrated_dc (price.UNRATED_DC, an unrated player at a Davis Cup tie) moves
@@ -60,6 +61,9 @@ def _shipped():
         "prior_weight": ("TENNIS_PRIOR_WEIGHT", f"{W.PRIOR_WEIGHT:g}"),
         "prior_age": ("TENNIS_PRIOR_AGE", ",".join(f"{x:g}" for x in W.PRIOR_AGE)),
         "prior_evidence": ("TENNIS_PRIOR_EVIDENCE", f"{W.PRIOR_EVIDENCE:g}"),
+        # review #115: all, Grass:Hard+Carpet, Grass:Hard+Carpet,Clay:Hard+Carpet
+        "surface_pool": ("TENNIS_SURFACE_POOL",
+                         W.surface_pool_spec(W.SURFACE_POOL)),
         # backtest.py carries it through without fitting it (review #50)
         "unrated_dc": ("TENNIS_UNRATED_DC", f"{P.UNRATED_DC:g}"),
     }

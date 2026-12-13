@@ -765,7 +765,8 @@ _DERIVE_LOCK = threading.RLock()
 DERIVATION_ENV = ("TENNIS_SURFACE_HL", "TENNIS_PRIOR_WEIGHT",
                   "TENNIS_PRIOR_MODE", "TENNIS_PRIOR_AGE",
                   "TENNIS_PRIOR_EVIDENCE", "TENNIS_LONG_YEARS",
-                  "TENNIS_CARRY_CAP", "TENNIS_AGE_KNOTS", "TENNIS_DATA")
+                  "TENNIS_CARRY_CAP", "TENNIS_SURFACE_POOL",
+                  "TENNIS_AGE_KNOTS", "TENNIS_DATA")
 # ... and the code it runs (W.build and what it imports)
 DERIVATION_CODE = ("weights.py", "ratings.py", "load.py", "fit.py")
 _CODE_HASH = []         # of DERIVATION_CODE, read once: the code running
