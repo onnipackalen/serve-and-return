@@ -4491,3 +4491,25 @@ merge (Next steps 0). The explainer is refreshed by its own pass. #115 needs
 a full walk; the result-only matches (#123, #124, #128) need an imputation
 and a scored set; the Elo term (#108) needs a live Elo state — all in Next
 steps.
+
+**The final check (21:50 EST).** Every commit on the branch ends with the
+Co-Authored-By line, none touches a git-ignored path, neither branch has an
+upstream (both mains still at origin/main) and both trees are clean.
+`tennis.py gates` on f473b99, in a clone: ALL GATES PASS, nine of nine, 49 s;
+the README example reprices to 0.6394. The site was built from f473b99
+(c4c3b8c on the site's branch: 136 golden questions, 0 errors, an 8.4 MB
+snapshot) and the explainer refreshed, but the site's browser check has
+not run (Next steps 0). Found on the way and added to Known problems: the
+page's band panel still says the closing-line check sorts the bands, which
+stopped being true when GOOD and FAIR tied (fixing it means rebuilding the
+site, so it is left for the review); three figures that came from an
+earlier cache of the night; and what the explainer's next refresh should
+look at. Small doc fixes in the same commit: the README's after-curves
+sentence names its 22,989 matches, the 2026-09-16 band paragraph in
+`measurements.md` says the check no longer separates GOOD from FAIR, its
+in-event weight paragraph no longer says "interior … not re-run" (the
+event-shift branch re-ran it: w 3 and 4 win the test half, 2 stays by the
+train half), and the `resid_prior` range and `player_traits.json` count
+are 2026-12-12's. The explainer (version 1797130724-b46c) now gives the
+best-of-five scale's gain on both halves of the walk, an 8 MB snapshot,
+and dates its +0.056 age spread.

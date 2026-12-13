@@ -509,7 +509,10 @@ out-of-sample check.
 | LOW | 1,217 | 0.61355 | +0.0198 | +0.0314 |
 
 Both measures sort, and the check sorts where the old band's did not
-(HIGH +0.0232, GOOD +0.0179, FAIR +0.0190, LOW +0.0296). The fourth level
+(HIGH +0.0232, GOOD +0.0179, FAIR +0.0190, LOW +0.0296). That was
+2026-09-16: at the 2026-12-12 refit the surprise still sorts on both
+halves, but the check no longer separates GOOD from FAIR (+0.0170 each,
+se 0.005; LOW +0.0593). The fourth level
 went because it claimed resolution the data does not support: on held-out
 matches the old top two sat within 0.004 nats of each other and in the wrong
 order. Note the raw log loss is nearly flat across the bands — that is rule
@@ -834,8 +837,10 @@ each other. Split-half
 reliability, measured on 2026-09-11 on the 91-day cache, says the trait is
 real but modest: +0.243 across all matches (0.391 full-sample, 286 players
 with 40+ rows), and only +0.083 / 0.153 on best-of-five alone (97 players).
-The shrunk curve as shipped in `fitted_curves.json` runs from −0.028 for the
-bucket below −0.04 (4,036 rows) to +0.024 above +0.04 (11,168), the ends
+The shrunk curve as shipped in `fitted_curves.json` runs from −0.026 for the
+bucket below −0.04 (4,021 rows) to +0.023 above +0.04 (11,588) on
+2026-12-12, rising apart from two dips of about 0.002. On 2026-09-15 it ran
+from −0.028 (4,036 rows) to +0.024 (11,168), the ends
 still ordered but the middle buckets no longer sorting cleanly (−0.033 to
 +0.028 on the 7-day cache with the flat own prior, −0.032 to +0.035 with the
 tour-average one, −0.035 to +0.036 on the 21-day cache): the better the
@@ -843,9 +848,10 @@ ratings get, the less of this trait is left to read. At the
 extremes of the shrunk trait on the 21-day cache of 2026-09-12: Flavio
 Cobolli +0.116 (n 173), Learner Tien +0.108 (101), Alexander Bublik +0.107
 (370); Hugo Dellien −0.133 (89), Rogerio Dutra Silva −0.121 (60), Facundo
-Bagnis −0.113 (117). Live prices read it from `data/player_traits.json` (384
-players, written by `tools/curves.py write`), and the workload gate asserts
-that live pricing supplies all six curve inputs (eight until 2026-12-10).
+Bagnis −0.113 (117). Live prices read it from `data/player_traits.json` (386
+players on 2026-12-12, written by `tools/curves.py write`), and the workload
+gate asserts that live pricing supplies all six curve inputs (eight until
+2026-12-10).
 
 `entry`, the eighth then, is how the player got into the draw — main draw, Q, WC,
 LL, PR or SE. Until 2026-09-14 the reconstructed results feed carried no
@@ -921,9 +927,14 @@ exception is the in-event update, which gives 0.0002 back (+0.00194 →
 +0.00170) and is still worth more than it was at the tour-average prior
 (+0.00159).
 
-The in-event weight is interior — w=0.5 −0.00048, w=1 −0.00075, w=2 −0.00130,
-w=4 −0.00093 — measured on 2026-09-11 at (0.70, 0.85) and the 91-day cadence,
-not re-run. The archive ships 49 qualifying/Challenger files the loader never
+The in-event weight was interior — w=0.5 −0.00048, w=1 −0.00075, w=2 −0.00130,
+w=4 −0.00093 — measured on 2026-09-11 at (0.70, 0.85) and the 91-day cadence.
+Re-run on 2026-12-12 with the posterior step (#47; the event-shift branch's
+22,390 test matches, `tools/_pathsweep/event_w.json`) it no longer is on the
+test half — w=0.5 −0.00056, w=1 −0.00099, w=2 −0.00130, w=3 −0.00161, w=4
+−0.00165 — but 2.5 and 3 tie the train half and lose it at MIN_PTS 0, so w
+stays 2 (rule 32); not yet re-run on the final cache. The archive ships 49
+qualifying/Challenger files the loader never
 opened — 3.2× the main-tour volume, and 28× more service points for the
 players the confidence bands call thin. The harness refits every 7 days
 (quarterly until 2026-09-12, then 21, 14 and 7 the same day), so between
@@ -1077,7 +1088,7 @@ is controlled — the market overweights it, which is the edge.
 | `tools/pathsweep.py` | **flip one knob of the shipped path, paired, in one walk** |
 | `tools/knobsweep.py` | sweep a chosen constant (`refit_days`, `carry_cap`, `surface_hl`, `long_years`, `age_knots`; since 2026-09-14 `prior_mode` and `prior_weight`; since 2026-09-15 `prior_age`): one walk per value in a subprocess, paired on the intersection — and `compare` now scores every value on **both** halves and flags one that wins only on test (rule 32) |
 | `tools/curves.py` | the residual curves: `build` (one walk-forward at the shipped cadence — about 8 minutes at 7 days, 413 refits in the chain log of 2026-09-14, against ~2 minutes at 21 days; longer still with `TENNIS_EXTRA=1`, which took ~15 minutes when the walk was ~2; since 2026-09-16 the cache also carries the service points behind each rating at match time and the model's own `form_sd`, which is what the confidence band is fitted on), `add` (forward selection onto the shipped set), `loo`, `reliability` (split-half), `write` |
-| `data/player_traits.json` | per-player `resid_prior` trait (plus `resid_365` and per-surface residuals, measured and not adopted) read by live prices; 384 players, written by `tools/curves.py write` |
+| `data/player_traits.json` | per-player `resid_prior` trait (plus `resid_365` and per-surface residuals, measured and not adopted) read by live prices; 386 players on 2026-12-12, written by `tools/curves.py write` |
 | `tools/agehl.py` | the age half-life grid, paired against a true global baseline |
 | `tools/traitsweep.py` | the `TRAIT_K` / `TRAIT_MIN` grid for `resid_prior`: re-annotates the cached residual rows per cell, refits the shipped curves per fold, paired on identical matches |
 | `tools/odds/m4.py` | the market check: the walk-forward model against Pinnacle closing, devigged proportionally; writes `data/market_check.json` for the app's model page |

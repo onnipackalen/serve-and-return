@@ -57,8 +57,10 @@ baseline (#18): +0.00346 (t 2.93) and +0.00788 (t 6.42)**; main-tour Elo (K
 the curves: 2025 +0.01641 (2,393 matches), 2024 +0.01891 (2,516). No fitted
 constant moved (the flat-optimum rule; notebook, Session 2026-12-12). The
 static site is rebuilt from this branch on a branch of the same name in
-`../Tennis-site`, also local. Known problems and Next steps list every item
-left open. **Start at Next steps item 0.**
+`../Tennis-site`, also local (c4c3b8c, built from f473b99; it asked its 136
+golden questions with 0 errors, but its browser check has not run — Next
+steps 0). The explainer was refreshed the same night. Known problems and
+Next steps list every item left open. **Start at Next steps item 0.**
 
 **Earlier handover (2026-12-10).** **A review, and the fixes it asked
 for.** The user asked for the project's flaws: 74 findings, each checked by a
@@ -523,13 +525,14 @@ by name shows "–".
 
 **Public, at the user's request.** https://onnipackalen.github.io/tennis/ is
 the app with no server: `tools/build_site.py` loads the State as `app.py`
-does, asks every route ~110 questions so the modules fill their caches,
-pickles the State and those caches (`state.pkl.gz`, ~7 MB) and ships the
+does, asks every route its golden questions so the modules fill their caches,
+pickles the State and those caches (`state.pkl.gz`, ~7 MB; 8.4 MB since
+2026-12-12) and ships the
 code (`model.json`); in the browser, Pyodide restores them and
 `tools/site/web_boot.py` answers the page's `/api/...` calls with
 `app.ROUTES` -- the same functions, so the "computes nothing of its own" rule
 holds. Its answers are checked against the local ones
-(`cache/tennis-site-golden.json`, 114 questions since 2026-12-10; all 114 matched the local build that day). It is read-only (POST answers
+(`cache/tennis-site-golden.json`: 114 questions on 2026-12-10, all 114 matched the local build that day; 136 since the 2026-12-12 build, whose browser check is Next steps 0). It is read-only (POST answers
 an error), credits the sources and states the share-alike licence on the
 page and in its README. The user chose this knowing the app was local-only
 by design ("Binding to 0.0.0.0 would be republishing it"): the code repo
@@ -1413,7 +1416,7 @@ data/sackmann/atp/*.csv + data/manual_matches.csv (tools/ta/: results, seeds, en
 | `app.py`, `web/` | browser view; computes nothing of its own. Rebuilt 2026-09-12 late around "type a name, Enter, twice": Enter fills the next empty slot and a typed name searches everyone; a tournament name auto-fills surface and best-of from the archive (`State._venue_hints`); bookmaker odds A/B (`price.market_view`, compared with the call, never used in it); the match in the address bar (`#a=&b=&surface=&best_of=&at=&entry_a=&entry_b=&odds_a=&odds_b=`); phone layout ≤ 760px; a "the model" tab that reads `fitted_params.json` and `data/market_check.json`. `.claude/launch.json` starts it for the preview pane. Since 2026-09-14 it names entry codes (`ENTRY_NAMES` in `web/app.js`: "entered as qualifier"), read from the archive's rows at the event or from the selects |
 | `simulate.py` | point-by-point simulator, totals |
 | `features.py` | workload / curve inputs; `live_workload` for a price today (reads `data/player_traits.json` for `resid_prior`; takes `entry` from the flag, the app, or an archive row at the event — which the reconstructed feed carries since 2026-09-14, so only a player's first match at an event needs the flag) |
-| `data/player_traits.json` | per-player traits (384 players), written by `tools/curves.py write`: `resid_prior` (the live source of the seventh curve's input) plus `resid_365` and `surf`, supplied live but rejected as curves |
+| `data/player_traits.json` | per-player traits (386 players on 2026-12-12), written by `tools/curves.py write`: `resid_prior` (the live source of the seventh curve's input) plus `resid_365` and `surf`, supplied live but rejected as curves |
 | `data/market_check.json` | the closing-line check per season (2025, 2024: n, model, closing, gap, buckets by how far model and closing differ), written by `tools/odds/m4.py`, read by the app's model tab |
 | `confidence.py` | how much to trust one price — **rewritten 2026-09-16**: `features` / `score` / `BANDS` (three levels) / `MEASURED_DEFICIT` / `fit`, fitted against **surprise** on the same inputs a live price feeds it (rule 19; `matches_28d` made identical live and fitted on 2026-11-11, and `price.band_workload` feeds it whether or not the curves ran), with the deficit kept as the check. `fit` writes `confidence_model.json`, which since 2026-09-16 also stores the **surprise** per band and the deficits alongside the log loss and accuracy |
 | `tools/pathsweep.py` | **one knob of the shipped path, paired, in one walk** (`all`, `event_w`, `carry`) |
@@ -1768,17 +1771,19 @@ matches r +0.243, full-sample 0.391, 286 players with 40+ rows. Best-of-five
 only: r +0.083 / 0.153 (97 players) — too weak to carry a curve of its own,
 which is why `bo5_resid_prior` was measured and rejected (below).
 
-**Curve shape.** On the 7-day cache with the age-dependent prior, shrunk,
-`fitted_curves.json` carries **−0.028** (bucket below −0.04) to **+0.024**
-(above +0.04), monotone apart from a flat middle (the same cache with the
+**Curve shape.** On 2026-12-12, shrunk, `fitted_curves.json` carries
+**−0.026** (bucket below −0.04, 4,021 rows) to **+0.023** (above +0.04,
+11,588), rising apart from two dips of about 0.002. On the 7-day cache with
+the age-dependent prior (2026-09-15) it read −0.028 to +0.024, monotone
+apart from a flat middle (the same cache with the
 flat own prior read −0.033 to +0.028; with the
 tour-average prior −0.032 to +0.035; the 21-day cache −0.035 to
 +0.036; the 91-day cache −0.039 to +0.036).
 
 **Live source.** Live prices read the trait from `data/player_traits.json`
-(384 players, written by `tools/curves.py write`); `features.live_workload`
-supplies it, and the workload gate asserts that live pricing supplies all
-six curve inputs (eight until 2026-12-10).
+(386 players on 2026-12-12, written by `tools/curves.py write`);
+`features.live_workload` supplies it, and the workload gate asserts that
+live pricing supplies all six curve inputs (eight until 2026-12-10).
 
 **Extremes (shrunk trait, 21-day cache; not re-listed at 7 days — the
 current values are in `data/player_traits.json`).** Flavio Cobolli +0.116 (n 173),
@@ -2207,6 +2212,14 @@ list, with a status per finding, is the table at the end of
 - **GOOD and FAIR tie on the closing line** (0.0170 each; FAIR − GOOD
   +0.00002, se 0.0049): the band sorts the walk's surprise on both halves,
   not the market deficit. Next steps 6.
+- **The page still says the closing-line check sorts the bands**: the band
+  panel in `web/app.js` ("it is the independent check on the band … and it
+  sorts the same way"), with the same claim in `app.py`'s comment beside
+  `C.MEASURED_DEFICIT` and in `confidence.py`'s docstring ("the band below
+  sorts it"). Since 2026-12-12 GOOD and FAIR tie, so drop the claim. Left
+  for the user: `web/app.js` and both `.py` files ship in the site, which
+  was built and its golden answers hashed before this was found, so the
+  edit means rebuilding the site (Next steps 0).
 - **Calibration is switched on or off on the test half** (`backtest.py`:
   `use_cal = ll_cal < ll_uncal` on test numbers) — a look at the test set
   inside a shipped decision. It has said OFF at every refit since 2026-09-11.
@@ -2223,7 +2236,26 @@ list, with a status per finding, is the table at the end of
 - **The site must be built from 6dd6f4d or later** (`tools/build_site.py`):
   an older build carries the old fits and the old in-event step. The site
   branch `overnight-20261212` in `../Tennis-site` is built from this
-  branch's docs commit.
+  branch's docs commit (c4c3b8c from f473b99: 136 questions, 0 errors).
+  **Its browser check has not run** (Next steps 0), and the public site
+  still serves the 2026-12-10 build (114 questions), which the explainer's
+  §18 no longer describes.
+- **Three of the night's figures come from an earlier cache**: k 1.25
+  against k 1 paired (−0.00015 at t −1.1, as `curves_note` and
+  `fitted_curves.json`'s note quote it, without saying so) was run on
+  acc-qc's cache; the in-event weight sweep (`tools/_pathsweep/event_w.json`:
+  w 3 and 4 beat 2 on the test half, 2.5 and 3 tie the train half, so
+  `event_update_w` stays 2) on the event-shift branch's 22,390 test
+  matches, before the data were restored; and the entry curve's fall
+  (+0.00097 → +0.00029 to drop) is put down to the re-dated qualifying and
+  the every-level workload without a measured split. Re-run them on the
+  final cache. Next steps 6.
+- **For the explainer's next refresh**: §07 calls age the widest curve by
+  0.055 against `matches_28d`'s 0.054, which the next refit can flip; the
+  stamp sets 80,652 main-tour matches beside 135k qualifying/Challenger rows
+  with stats (195,539 in all), and §09 keeps the dated "105,000" on
+  purpose; §18 says 136 golden questions, true of the public site only
+  after the push.
 - **Scratch clones of the night can be deleted**:
   `/private/tmp/claude-501/s/192650824298/scratchpad/clones/` (refit-b,
   docs-pass and the per-group clones) and
@@ -2315,9 +2347,9 @@ number. Most valuable first.
 
 0. **Review, merge and push — the user's call.** Two local branches:
    `overnight-20261212` here (main f3a65ae plus the night's commits) and
-   `overnight-20261212` in `../Tennis-site` (the static site built from it).
-   Look first at (a) the state paragraph at the top and the status table at
-   the end of `docs/review-20261211.md`; (b) the measurement record,
+   `overnight-20261212` in `../Tennis-site` (the static site, c4c3b8c,
+   built from f473b99). Look first at (a) the state paragraph at the top
+   and the status table at the end of `docs/review-20261211.md`; (b) the measurement record,
    `cache/overnight-20261212/measure-final.md`, which has every number above
    with its log; (c) the three changes that move prices most — the in-event
    posterior step (`price.event_shift`, `price.event_bank`), the
@@ -2326,8 +2358,26 @@ number. Most valuable first.
    (`price.format_scale`, `backtest.fit_scales`); then `git log main..overnight-20261212`, one
    squash commit per group, each naming its findings. Price a few names in
    the app (`python3 tennis.py app`) and on the site branch's page side by
-   side. Then merge both into their mains and push both; nothing was pushed
-   overnight.
+   side. Decide on the band panel's "it sorts the same way" (Known
+   problems): rewording it means rebuilding the site and its hashes first.
+   **Then run the site's browser check, which has not run**: serve
+   `../Tennis-site` on 127.0.0.1 (a temporary `site` entry in the tracked
+   `.claude/launch.json`, `python3 -m http.server 8766`, restored after;
+   `crypto.subtle` needs localhost, and the page fetches Pyodide 0.27.7
+   from cdn.jsdelivr.net, so it needs the network), evaluate
+   `cache/overnight-20261212/sitecheck.js` in the loaded page and poll
+   `window.__sc` until `done === ok === 136`, `bad` empty and `err` null
+   (114 questions took 122 s on 2026-12-10). If only the `/api/players`
+   answers miss, look at `pts` and `edge` first: 4 golden floats sit within
+   1e-4 of a 10th-digit rounding boundary, so a last-bit difference shows
+   there before a model error would. After any rebuild, regenerate the
+   hashes and the snippet (`golden_hashes.py`, `make_sitecheck.py` beside
+   it; `sitecheck_selftest.py` re-checks the JS hashing against Python).
+   Say in the site commit's message that it was checked, as 2026-12-10's
+   did. Then merge both into their mains and push both; nothing was pushed
+   overnight. After the push the same hashes check the public URL; the
+   2026-12-10 hashes are obsolete (all 69 questions asked both days
+   changed).
 1. **A networked refresh, then the weekly rhythm.** `python3 weather.py
    fetch` (`python3 update.py` fetches weather too), then put San Diego
    (2021–22), Marbella and Parma (2021) back in `venues.VENUES`, measure the
@@ -2357,7 +2407,9 @@ number. Most valuable first.
    full walk (`tools/pathsweep.py`), both halves, both ways round the curves.
 5. **Format calibration (#110's open half).** Best of five after the curves
    is −0.00151 against what shipped (t 1.78; halves t 0.21 / 2.50), and best
-   of three drifts (the test half wants `form_scale` 0.85–0.90). Test the
+   of three drifts (the test half wants `form_scale` 0.85–0.90 — the
+   review's and the acc-form branch's figure, not re-measured on the final
+   cache; start there). Test the
    iid / point-importance explanation on the unused Grand Slam
    point-by-point data (`data/sackmann/slam_pointbypoint`, 2011–2024) before
    another scalar.
@@ -2368,7 +2420,10 @@ number. Most valuable first.
    band on the price after the curves and re-check it on the closing line
    (GOOD and FAIR tie); publish the market gap after the curves; start a
    frozen, timestamped forward price log at a git tag; re-test the
-   three-stage serve with the own/age prior its stage fits never got (#67).
+   three-stage serve with the own/age prior its stage fits never got (#67);
+   re-run on the final cache the three figures that came from an earlier
+   one (k 1.25 against 1, the `event_w` sweep, the entry curve's split —
+   Known problems).
 7. **Totals, before buying totals odds** (#118, #119, and the first
    review's #9). Centre the density index and price indoor at the venue's
    conditioned air; measure the serve shift on points and games instead of
@@ -2393,7 +2448,11 @@ number. Most valuable first.
    final review's two open halves), with the live Q2 price that drops Q1;
    the as-of fallback for direct entrants (351 of 4,468 opening-round rows);
    `m4.record`'s drop causes; `_gate_qc_table`'s round codes; Laver Cup and
-   United Cup coded 'D'.
+   United Cup coded 'D'; the band panel's sorting claim (Known problems);
+   one list for the Q1–Q4 codes (`price._QUAL_ORDER`, `price.ROUND_CODES`
+   and `load.qc_records`' order map keep their own beside
+   `load.QUAL_ROUNDS` — order maps, not prefix tests, so the final review's
+   fix left them).
 10. **Where the gap lives.** Clay and grass carry 61–81% of the deficit to
     the closing line on the shipped price (hard courts are within
     ~0.004–0.010); report it by surface in every chain. A rolling per-player

@@ -52,8 +52,9 @@ sample, by 0.0143 and 0.0079 (t +10.7 and +6.4). Until 2026-12-10 this table
 read "tuned Elo 0.66323": the Elo loser update had a bug that made every K but
 the smallest run away, so the published margin was five to six times too large.
 Against the model that shipped before 2026-12-12, on 28,736 identical matches,
-this one is better by 0.0016 nats before the curves and 0.0018 after (t +6.8
-and +5.5, and on both halves of the walk).
+this one is better by 0.0016 nats before the curves and, on the 22,989 of them
+the curves are scored on, 0.0018 after (t +6.8 and +5.5, and on both halves of
+the walk).
 
 Against the market, on matches joined to Pinnacle's closing line, it loses: on
 2,393 matches of the 2025 season it scores 0.62004 to the closing line's 0.60363,
