@@ -937,9 +937,11 @@ each other. Split-half
 reliability, measured on 2026-09-11 on the 91-day cache, says the trait is
 real but modest: +0.243 across all matches (0.391 full-sample, 286 players
 with 40+ rows), and only +0.083 / 0.153 on best-of-five alone (97 players).
-The shrunk curve as shipped in `fitted_curves.json` runs from −0.026 for the
-bucket below −0.04 (4,021 rows) to +0.023 above +0.04 (11,588) on
-2026-12-12, rising apart from two dips of about 0.002. On 2026-09-15 it ran
+The shrunk curve as shipped in `fitted_curves.json` runs from −0.024 for the
+bucket below −0.04 (4,026 rows) to +0.024 above +0.04 (11,866) on
+2026-12-12 after #115, rising apart from two dips, of 0.001 and 0.004
+(before #115 the same night −0.026 on 4,021 rows to +0.023 on 11,588, dips
+of about 0.002: the trait reads y − p, and grass prices moved). On 2026-09-15 it ran
 from −0.028 (4,036 rows) to +0.024 (11,168), the ends
 still ordered but the middle buckets no longer sorting cleanly (−0.033 to
 +0.028 on the 7-day cache with the flat own prior, −0.032 to +0.035 with the
@@ -976,7 +978,7 @@ corrects it); lucky losers miss it by 0.9 (1.8 before, 2.0 on the
 21-day cache). The cost of dropping the curve doubled with the codes,
 +0.00049 → +0.00105, and at +0.00100 it was the largest of the eight on
 2026-09-15 — not because it grew, but because the others shrank (on the six
-of 2026-12-12 it costs +0.00029, and `matches_28d` is the largest). Adding it to the seven of
+of 2026-12-12 it costs +0.00028 after #115, +0.00029 before, and `matches_28d` is the largest). Adding it to the seven of
 2026-09-11 was worth −0.00058
 (`tools/curves.py add`, on the 21-day cache), the same forward selection that
 rejected the ranking-shaped candidates below.

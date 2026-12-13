@@ -10,7 +10,7 @@
     TENNIS_PRIOR_MODE=age python3 tools/knobsweep.py run prior_age 1,0 0.5,0 0,0
     TENNIS_MIN_PTS=300 python3 tools/knobsweep.py run prior_evidence 150 500 1500
     TENNIS_MIN_PTS=0 python3 tools/knobsweep.py run unrated_dc 0 0.02 0.05
-    python3 tools/knobsweep.py run surface_pool Grass:Hard+Carpet Grass:Hard+Carpet,Clay:Hard+Carpet
+    python3 tools/knobsweep.py run surface_pool all Grass:Hard+Carpet,Clay:Hard+Carpet
     python3 tools/knobsweep.py compare surface_hl
 
 unrated_dc (price.UNRATED_DC, an unrated player at a Davis Cup tie) moves

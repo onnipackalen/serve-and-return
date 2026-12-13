@@ -303,7 +303,8 @@ STATE = None            # set by main(); one process, one model
 # ------------------------------------------------------------------ the API
 
 # events the log records with a best_of the model prices as standard sets
-# although they are not (docs/handoff.md, Next steps 9)
+# although they are not (docs/handoff.md, Next steps, "Engineering, from the
+# review")
 FORMAT_NOTE = {"nextgen": "Fast4 sets (first to four games)",
                "lavercup": "a match tiebreak in place of a deciding set"}
 

@@ -1818,9 +1818,11 @@ matches r +0.243, full-sample 0.391, 286 players with 40+ rows. Best-of-five
 only: r +0.083 / 0.153 (97 players) — too weak to carry a curve of its own,
 which is why `bo5_resid_prior` was measured and rejected (below).
 
-**Curve shape.** On 2026-12-12, shrunk, `fitted_curves.json` carries
-**−0.026** (bucket below −0.04, 4,021 rows) to **+0.023** (above +0.04,
-11,588), rising apart from two dips of about 0.002. On the 7-day cache with
+**Curve shape.** On 2026-12-12 after #115, shrunk, `fitted_curves.json`
+carries **−0.024** (bucket below −0.04, 4,026 rows) to **+0.024** (above
++0.04, 11,866), rising apart from two dips, of 0.001 and 0.004 (before #115
+the same night −0.026 on 4,021 rows to +0.023 on 11,588, dips of about
+0.002). On the 7-day cache with
 the age-dependent prior (2026-09-15) it read −0.028 to +0.024, monotone
 apart from a flat middle (the same cache with the
 flat own prior read −0.033 to +0.028; with the
@@ -1868,8 +1870,8 @@ cache with the tour-average prior +0.00049 to drop, −0.00014 alone; on the
 codes, +0.00105 to drop, −0.00040 alone; and on the shipped 7-day cache
 with the age-dependent prior **+0.00100** to drop, −0.00045 alone — **the
 largest of the eight**, now that the prior has taken most of `age`
-(2026-09-15; on the six of 2026-12-12 it is +0.00029, and `matches_28d`,
-+0.00171, is the largest).
+(2026-09-15; on the six of 2026-12-12 it is +0.00028, and `matches_28d`,
++0.00167, is the largest; +0.00029 and +0.00171 before #115).
 
 **Why it needs a flag, and since 2026-09-14 mostly does not.** Until
 2026-09-14 the reconstructed results feed carried no entry column (847 rows,
@@ -1963,7 +1965,8 @@ half-life did on 2026-09-09 and the refit cadence did on 2026-09-12. The
 cost of dropping `age` fell with it, +0.00227 → **+0.00091**, and `entry`
 is now the largest curve in the layer. The curve keeps the rest; it has
 not been rejected, and every curve that ships still earns its place (six
-since 2026-12-10; `age` +0.00084 to drop on 2026-12-12).
+since 2026-12-10; `age` +0.00087 to drop on 2026-12-12 after #115, +0.00084
+before).
 
 ### Player news — the channel for what the log cannot see
 
@@ -2660,7 +2663,7 @@ python3 tools/pathsweep.py event_w 0 0.5 1 2 4
 python3 tools/knobsweep.py run refit_days 3 && python3 tools/knobsweep.py compare refit_days   # one walk per value, paired on the intersection (cache in tools/_knobsweep/); compare prints BOTH halves (rule 32)
 python3 tools/knobsweep.py run prior_mode own && python3 tools/knobsweep.py compare prior_mode   # the prior: own vs tour, two walks (~452 s each at 7 days), paired
 TENNIS_PRIOR_MODE=own python3 tools/knobsweep.py run prior_weight 100 300 600   # a knob under another knob's override — check the override reaches the harness (rule 31)
-TENNIS_PRIOR_AGE=2,0 python3 tennis.py price A B        # the age ramp on the prior, as an override; (1,1) is prior_mode own only with TENNIS_PRIOR_EVIDENCE=0
+TENNIS_PRIOR_AGE=2,0 python3 tennis.py price A B --date 2026-12-12   # the age ramp on the prior, as an override -- on a DATED price only: an undated price reads weights.json, which no override reaches (price.Book; only a running event's pre-event ratings, Book.before, are derived; the same holds for TENNIS_SURFACE_POOL and the rest of price.DERIVATION_ENV); (1,1) is prior_mode own only with TENNIS_PRIOR_EVIDENCE=0
 TENNIS_PRIOR_MODE=age python3 tools/knobsweep.py run prior_age 1,1 1,0 2,0 2.5,0 && python3 tools/knobsweep.py compare prior_age   # the 2026-09-15 sweep: young,old — run (1,1) first with TENNIS_PRIOR_EVIDENCE=0, it must reproduce prior_mode own to 0.0 (rule 31)
 python3 tools/knobsweep.py run surface_pool all Grass:Hard+Carpet,Clay:Hard+Carpet && python3 tools/knobsweep.py compare surface_pool   # #115, the 2026-12-12 sweep: what each surface's contrast is taken against; the shipped Grass:Hard+Carpet runs first, then all (the derivation before #115) and clay too (rejected, rule 32); three walks side by side took ~15 min on 2026-12-12
 python3 tools/traitsweep.py             # TRAIT_K x TRAIT_MIN on the residual cache, paired, ~10 s a value, no walk (or explicit pairs: 40,15 80,15)
