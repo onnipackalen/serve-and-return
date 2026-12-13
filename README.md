@@ -25,8 +25,8 @@ Jannik Sinner  vs  Carlos Alcaraz
   confidence  LOW  (measured deficit vs closing line ~+0.059 nats; close matchup)
               2,441 service pts on the thinner side, 0 recent matches, a player returning from layoff
 
-  P(Jannik Sinner)  0.6394    fair 1.564
-  P(Carlos Alcaraz)  0.3606    fair 2.773
+  P(Jannik Sinner)  0.6380    fair 1.567
+  P(Carlos Alcaraz)  0.3620    fair 2.762
 ```
 
 ## Does it work?
@@ -43,22 +43,24 @@ half, 22,484 matches, is the test:
 | Elo on main-tour results (K 16, tuned on the earlier half) | 0.62762 |
 | Elo on the same results the ratings see, qualifying and Challengers included (K 20) | 0.61779 |
 | that Elo blended with a surface-specific one | 0.61133 |
-| **this model** | **0.60787** |
+| **this model** | **0.60741** |
 
 Elo is the fair baseline: it learns from who won. Given the same matches the
-model beats it by 0.0099 nats (paired t +7.7) and the surface-blended Elo by
-0.0035 (t +2.9); with its residual curves, which are worth another 0.0044 out of
-sample, by 0.0143 and 0.0079 (t +10.7 and +6.4). Until 2026-12-10 this table
+model beats it by 0.0104 nats (paired t +7.9) and the surface-blended Elo by
+0.0039 (t +3.3); with its residual curves, which are worth another 0.0044 out of
+sample, by 0.0148 and 0.0083 (t +10.8 and +6.7). Until 2026-12-10 this table
 read "tuned Elo 0.66323": the Elo loser update had a bug that made every K but
 the smallest run away, so the published margin was five to six times too large.
 Against the model that shipped before 2026-12-12, on 28,736 identical matches,
-this one is better by 0.0016 nats before the curves and, on the 22,989 of them
-the curves are scored on, 0.0018 after (t +6.8 and +5.5, and on both halves of
-the walk).
+this one is better by 0.0020 nats before the curves and, on the 22,989 of them
+the curves are scored on, 0.0022 after (t +6.1 and +5.3, and on both halves of
+the walk); on grass, where the night's last change lands (a player's grass
+rating is now judged against his hard and carpet record only, no longer his
+clay one as well), by 0.0083 and 0.0065 (t +3.2 and +2.5).
 
 Against the market, on matches joined to Pinnacle's closing line, it loses: on
-2,393 matches of the 2025 season it scores 0.62004 to the closing line's 0.60363,
-and 2024 is the same story (0.60399 to 0.58509 on 2,516); those are prices
+2,393 matches of the 2025 season it scores 0.61981 to the closing line's 0.60363,
+and 2024 is the same story (0.60363 to 0.58509 on 2,516); those are prices
 before the curves, which close roughly a quarter of the gap. Nor does it help as a
 second opinion: blended with the closing line, fitted on one season and scored
 on the other, the model gets no positive weight (slightly negative, within one

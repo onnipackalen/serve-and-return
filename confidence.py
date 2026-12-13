@@ -108,6 +108,11 @@ def features(min_pts, matches_28d_min, comeback):
     quarter-finals, which its "Q" prefix test had dropped, so 150 of those
     later-half matches move from FAIR to GOOD, and the refit's `fit` ships
     -0.0012 / +0.0042 / +0.0490 on 5,894 / 8,210 / 327 (LOW unchanged).
+
+    2026-12-12, late (#115, the grass contrast): no match changes band,
+    since nothing here reads a surface rating; only grass prices, and so
+    the log losses, move.  The refit's `fit` ships -0.0006 / +0.0049 /
+    +0.0492 on the same 5,894 / 8,210 / 327.
     """
     return {
         # not fitted: below the harness's floor there is no measurement

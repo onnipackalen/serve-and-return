@@ -260,7 +260,48 @@ that a price is instant.
 
 ## What actually drives the number
 
-**2026-12-12:** the second review's fixes and the qualifying/Challenger
+**2026-12-12, later — the grass contrast (review #115), on the same data:**
+**test log loss 0.60741** on the same 22,484 test matches (Brier 0.21089,
+accuracy 0.6567; 0.60787 and 0.21110 before it). A player's grass rating is
+now shrunk toward his hard and carpet rating plus the tour's grass offset,
+not toward all his other surfaces, which for a clay-heavy record meant
+mostly his clay rating (`surface_pool` "Grass:Hard+Carpet"; the measurement
+is "The grass contrast", under "Refit cadence and the other constants").
+Only grass prices move.
+Paired against the old pool: −0.00045 on backtest's full walk (t 2.89, week
+3.41; train −0.00044 at t 2.61, test −0.00046 at t 1.79), −0.00040 on the
+residual cache before the curves (t 1.91, week 2.42) and −0.00044 after them
+(t 1.68, week 2.15). Against what shipped (f3a65ae), on 28,736 identical
+matches, tonight minus shipped:
+
+| matches | before the curves | after the curves |
+|---|---|---|
+| all | **−0.00204** (t 6.12, week 6.70) | **−0.00219** (t 5.33, week 6.07; n 22,989) |
+| first / second half | −0.00226 (t 4.17) / −0.00182 (t 4.69) | −0.00218 (t 3.57) / −0.00219 (t 4.00) |
+| grass | −0.00826 (t 3.15; n 3,064) | −0.00653 (t 2.47) |
+| a qualifier or lucky loser in it | −0.00371 (t 5.11; n 6,618) | −0.00399 (t 4.37; halves t 2.77 / 3.43) |
+| 2026, second half (889; no grass) | −0.00029 (t 0.26) | −0.00069 (t 0.45) |
+| best of five | −0.00523 (t 4.42; n 5,637) | −0.00340 (t 2.74; halves t 1.59 / 2.30) |
+
+| baseline, same 22,484 matches | K | log loss | margin before the curves | after the curves |
+|---|---|---|---|---|
+| Elo on the results the ratings see | 20 | 0.61779 | **+0.01038**, t 7.88 (week 7.56) | +0.01480, t 10.78 |
+| that Elo blended with a surface Elo | 350/(n+5)^0.5, w 0.4 | 0.61133 | **+0.00392**, t 3.28 (week 3.19) | +0.00834, t 6.72 |
+| Elo on main-tour results only | 16 | 0.62762 | +0.02021, t 12.91 | +0.02462, t 15.19 |
+
+Over the surface-blended Elo the margin now clears t 2 on both halves
+before the curves (+0.00394 at t 2.26, +0.00390 at t 2.38; after them t 4.51
+and 5.03) and on the training half (+0.00303, t 2.53). Calibration measured
+1.016, off (+0.00010 at t −2.62). **Six curves, −0.00440** (no curves
+0.60663 → 0.60223, 4 folds of 4). Path sweep: three-stage on +0.00548 (t
+−10.18), carry-over off +0.01695, no surface split +0.00392. Band surprise
+−0.0006 / +0.0049 / +0.0492 on 14,431 (no match changed band); deficit to
+the closing line 0.0172 / 0.0164 / 0.0594 (FAIR a hair below GOOD, inside
+the noise). Market gap 2025 +0.01619 (2,393), 2024 +0.01855 (2,516). No
+fitted constant moved; nine gates pass. The record: the "#115 adopted"
+section of `cache/overnight-20261212/measure-final.md`.
+
+**2026-12-12** (before #115; 6dd6f4d): the second review's fixes and the qualifying/Challenger
 supplement restored (`data/manual_qual_chall.csv`, 4,176 rows through
 2026-12-07; tour qualifying dated at its event's start − 1), on branch
 `overnight-20261212`, not pushed and not merged: **test log loss 0.60787** on
@@ -408,8 +449,9 @@ per-player **surface weights**, **air density** (temperature + elevation +
 humidity, with indoor venues zeroed), **entry type** when it is known, the
 **round** at a running event (the in-event update), and the six residual
 **correction curves** below. A calibration slope is fitted as well and is
-**off, by its own test**: on 2026-12-12 it measures 1.018, and applying it
-moves the test loss from 0.60787 to 0.60798 (+0.00011 at t = −2.46). The
+**off, by its own test**: on 2026-12-12, after #115, it measures 1.016, and
+applying it moves the test loss from 0.60741 to 0.60751 (+0.00010 at t =
+−2.62). The
 per-player form volatility already absorbs the overconfidence a slope is
 built to fix. The decision has flipped with the cadence, always by the same
 test: off at 91 days (1.012; 0.61720 → 0.61728), on at 21 days, where it
@@ -417,7 +459,8 @@ measured 0.997 and was effectively identity (0.61297 → 0.61295), off again
 at 14 days (1.006; 0.61227 → 0.61230), at 7 with the tour-average prior
 (1.012; 0.61140 → 0.61147), at 7 with the flat player-specific prior (1.007;
 0.61059 → 0.61066), at 7 with the age-dependent one (1.009; 0.60885 →
-0.60891) and on 2026-12-12 (1.018; 0.60787 → 0.60798).
+0.60891), on 2026-12-12 (1.018; 0.60787 → 0.60798) and after #115 the same
+night (1.016; 0.60741 → 0.60751).
 
 Air density is symmetric — both players share the conditions — so it barely
 moves the moneyline. It is applied anyway because pricing should match what
@@ -461,14 +504,18 @@ That concentration is also what any noisy copy of the market would show
 where the loss sits, not why; what stands is that recalibration will not
 close it.
 
-**2026-12-12** (the restored supplement and the night's fixes; current
-numbers in `data/market_check.json`): 2025 **+0.01641** on 2,393 matches
-(0.62004 against 0.60363), 2024 **+0.01891** on 2,516 (0.60399 against
-0.58509). By |model − closing|, 2025 +0.0005 (539), +0.0059 (710), +0.0222
-(667), +0.0420 (477); 2024 −0.0007 (576), +0.0006 (731), +0.0209 (749),
-+0.0692 (460) — the 10%+ bucket holds about half of the gap in 2025 and two
-thirds in 2024. Left out: 131 of 2,524 joined matches in 2025 and 157 of
-2,673 in 2024 (below 1,500 service points, walkovers). The six-curve layer
+**2026-12-12, after #115** (the grass contrast; current numbers in
+`data/market_check.json`): 2025 **+0.01619** on 2,393 matches (0.61981
+against 0.60363), 2024 **+0.01855** on 2,516 (0.60363 against 0.58509). By
+|model − closing|, 2025 −0.0004 (531), +0.0053 (721), +0.0219 (668), +0.0434
+(473); 2024 −0.0009 (573), +0.0008 (738), +0.0206 (752), +0.0686 (453) — the
+10%+ bucket still holds about half of the gap in 2025 and two thirds in
+2024. Earlier the same night (the restored supplement and the night's
+fixes, before #115): 2025 +0.01641 (0.62004 against 0.60363), 2024 +0.01891
+(0.60399 against 0.58509); buckets 2025 +0.0005 (539), +0.0059 (710), +0.0222
+(667), +0.0420 (477), 2024 −0.0007 (576), +0.0006 (731), +0.0209 (749),
++0.0692 (460). Left out, both times: 131 of 2,524 joined matches in 2025
+and 157 of 2,673 in 2024 (below 1,500 service points, walkovers). The six-curve layer
 (−0.0044 walk-forward) is applied downstream of this check, so the live gap
 is roughly +0.012 in 2025 — an estimate until the gap is measured after the
 curves. That is the caveat the app prints beside any bookmaker odds you type
@@ -512,7 +559,9 @@ Both measures sort, and the check sorts where the old band's did not
 (HIGH +0.0232, GOOD +0.0179, FAIR +0.0190, LOW +0.0296). That was
 2026-09-16: at the 2026-12-12 refit the surprise still sorts on both
 halves, but the check no longer separates GOOD from FAIR (+0.0170 each,
-se 0.005; LOW +0.0593). The fourth level
+se 0.005; LOW +0.0593), and after #115 the same night FAIR sits a hair
+below GOOD (+0.0164 against +0.0172, se 0.005, the wrong way round but well
+inside the noise; LOW +0.0594). The fourth level
 went because it claimed resolution the data does not support: on held-out
 matches the old top two sat within 0.004 nats of each other and in the wrong
 order. Note the raw log loss is nearly flat across the bands — that is rule
@@ -547,7 +596,10 @@ own pass. **It ships since 2026-12-12, per match** (`price.format_scale`: 0.50
 for best of five when both players have their own form sd, else 0.70): before
 the curves it holds on both halves; after them it does not on its own (t
 1.91, halves 1.12 / 1.62), and against what shipped the best-of-five matches
-read −0.00352 before the curves (t 4.21) but −0.00151 after (t 1.78). The
+read −0.00352 before the curves (t 4.21) but −0.00151 after (t 1.78). With
+#115 (the grass contrast) on top the same night they read −0.00523 before
+the curves (t 4.42, week 5.22) and −0.00340 after (t 2.74, week 3.44), but
+after the curves the first half still falls short (halves t 1.59 / 2.30). The
 robust miscalibration turned out to be best of three (review #110): the test
 half wants 0.85–0.90 against the train half's 0.70, and no form of that has
 held yet.
@@ -712,9 +764,11 @@ halves.
 The `TENNIS_*` environment overrides (`TENNIS_SURFACE_HL`, `TENNIS_LONG_YEARS`,
 `TENNIS_CARRY_CAP`, `TENNIS_REFIT_DAYS`, `TENNIS_AGE_KNOTS`, `TENNIS_TRAIT_K`,
 `TENNIS_TRAIT_MIN`, `TENNIS_PRIOR_MODE`, `TENNIS_PRIOR_AGE`,
-`TENNIS_PRIOR_WEIGHT`) exist for the
-sweep, and the backtest writeback now carries `carry_cap`,
-`surface_half_life_days`, `refit_days`, `prior_mode` and `prior_age` into
+`TENNIS_PRIOR_WEIGHT`, and since then `TENNIS_PRIOR_EVIDENCE`,
+`TENNIS_UNRATED_DC` and, since 2026-12-12, `TENNIS_SURFACE_POOL`) exist for
+the sweep, and the backtest writeback now carries `carry_cap`,
+`surface_half_life_days`, `refit_days`, `prior_mode`, `prior_age`,
+`prior_evidence`, `unrated_dc` and `surface_pool` into
 `fitted_params.json` (and, for the app's model page, `test_matches` and
 `elo_log_loss`), so a swept value survives the next refit (rule 7). The
 cadence is a model parameter, not a convenience: it decides how stale every
@@ -747,6 +801,51 @@ test t, winning on both halves where it is aimed. On the headline set it is a
 test-half loss with a flat train half -- a flag, recorded, not hidden.
 Ojakaar is now 0.680 / 0.388 and Radulov 0.648 / 0.395.
 
+### The grass contrast (`surface_pool`, 2026-12-12)
+
+A player's surface rating shrinks his record on that surface toward his
+rating on the *other* surfaces plus the tour's mean offset. For grass the
+other surfaces were hard, clay and carpet pooled, which for a clay-heavy
+record is mostly his clay rating (review #115). `surface_pool` names, per
+surface, what the contrast is taken against; `all` is the old derivation
+byte for byte. `TENNIS_SURFACE_POOL` overrides it and is signed into the
+dated derivations (`price.DERIVATION_ENV`), so a sweep cannot leave its
+derivation behind for a default price.
+
+| surface_pool | test ll | vs all, test (t) | train (t) |
+|---|---|---|---|
+| all (before) | 0.60787 | -- | -- |
+| **Grass:Hard+Carpet** | **0.60741** | **-0.00046 (+1.79)** | **-0.00044 (+2.61)** |
+| Grass:Hard+Carpet,Clay:Hard+Carpet | 0.60749 | -0.00038 (+1.39) | -0.00069 (+3.52) |
+
+43,553 identical matches through the backtest's walk, 2008–2026
+(`tools/knobsweep.py run surface_pool`, three walks in 15 minutes). Over the
+whole walk the first row is −0.00045 (t 2.89, week-clustered 3.41), and on
+grass alone −0.00411 (t 2.90, week 3.99), better in 13 of the 15 seasons
+with grass ratings. On the residual cache (2015–26, 28,856 matches) it reads
+−0.00040 before the curves (t 1.91, week 2.42; halves t 0.83 / 1.86) and
+−0.00044 after (t 1.68, week 2.15) — borderline on its own, so the walk's
+pass is the one it ships on. Only grass prices move; clay and hard are
+identical. **Grass:Hard+Carpet ships.** The second row also takes clay
+against hard and carpet: that clay change wins on train only (−0.00079 at t
+2.51) and loses on test (+0.00026) and on the cache (+0.00034, first half
++0.00084 at t 2.21), so it is rejected (rule 32). The two rows' order
+disagrees between the halves (the second is ahead on train, the first on
+test); since they differ only on clay, the choice is made on that clay
+change, not read off the test half.
+
+Who it moves (rule 35): grass serve + return, for the 194 players with
+1,500+ service points and a grass rating, median −0.0019, largest 0.0795.
+Thin clay specialists fall most, because a thin hard record is a weaker
+prior than their clay record was, so their own grass record weighs more
+(Llamas Ruiz −0.0795, Burruchaga −0.0726, Taberner −0.0619); the top
+players move less than 0.002. Five players have grass and clay but no hard
+or carpet in the long window's main-tour records, so they lose their grass
+rating and are priced on grass at their overall rating, without the grass
+offset their opponents carry: Kolar (3,490 service points, mostly
+qualifying and Challenger), Wessels, Moraing, Balaji and Galovic — 451
+grass-rated players against 456.
+
 ## Simulating a match
 
 `price` gives P(win) from an exact recursion. `sim` plays the match point by
@@ -772,22 +871,23 @@ with shrinkage and validates them on rolling time folds.
 
 What survived, and what did not:
 
-**Current (2026-12-12): six curves, −0.00441** at k=1, 4 folds of 4 (no
-curves 0.60707 → 0.60266; 57,722 player-rows = 28,861 matches; x2.5 −0.00454,
-k stays 1):
+**Current (2026-12-12, after #115): six curves, −0.00440** at k=1, 4 folds
+of 4 (no curves 0.60663 → 0.60223; 57,722 player-rows = 28,861 matches; x2.5
+−0.00451, k stays 1). In brackets, the same night before #115 (−0.00441,
+0.60707 → 0.60266, x2.5 −0.00454):
 
 | covariate | alone | cost of dropping | |
 |---|---|---|---|
-| **`matches_28d`** | −0.00085 | **+0.00171** | rust: cold players underperform; every level counted since 2026-12-12 (tour qualifying and Challenger main draw, d−28..d−1) |
-| `age` | −0.00051 | +0.00084 | a decaying rating lags a rising player |
-| `resid_prior` | −0.00034 | +0.00083 | the player's own prior residual |
-| `entry` | −0.00017 | +0.00029 | how the player got into the draw (+0.00097 on 2026-12-10, before a qualifier's own wins reached his main-draw price) |
-| `form_spw` | −0.00019 | +0.00022 | 28-day serve level against their own 365-day |
-| `home` | −0.00007 | +0.00012 | playing in your own country |
+| **`matches_28d`** | −0.00083 [−0.00085] | **+0.00167** [+0.00171] | rust: cold players underperform; every level counted since 2026-12-12 (tour qualifying and Challenger main draw, d−28..d−1) |
+| `age` | −0.00053 [−0.00051] | +0.00087 [+0.00084] | a decaying rating lags a rising player |
+| `resid_prior` | −0.00034 [−0.00034] | +0.00080 [+0.00083] | the player's own prior residual |
+| `entry` | −0.00017 [−0.00017] | +0.00028 [+0.00029] | how the player got into the draw (+0.00097 on 2026-12-10, before a qualifier's own wins reached his main-draw price) |
+| `form_spw` | −0.00020 [−0.00019] | +0.00023 [+0.00022] | 28-day serve level against their own 365-day |
+| `home` | −0.00008 [−0.00007] | +0.00013 [+0.00012] | playing in your own country |
 
 `event_gwp` and `event_sets_lost` were dropped on 2026-12-10 (a round-robin
 leak had earned them their place; re-added on the clean cache −0.00000 and
-+0.00008). The eight-curve table and the text after it are the 2026-09-15
++0.00008, and the same after #115). The eight-curve table and the text after it are the 2026-09-15
 record.
 
 What decides adoption is not how a curve scores alone but what the set loses

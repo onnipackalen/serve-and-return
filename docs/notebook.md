@@ -4433,7 +4433,8 @@ surface Elo margin +0.00244 before the curves, +0.00648 after.
 - **#115, left open.** Its skeptic reproduced it (−0.00412 per grass match,
   t 2.90, week 3.94) on a mini-walk and before the curves only; a
   rating-layer change needs the full walk both ways round the curves (rule
-  33), which did not fit in the night.
+  33), which did not fit in the night. **Measured and adopted later the same
+  night** (Session 2026-12-12, later, below).
 - **The 29 findings nobody had fixed.** Refuted: #23 (the feed never
   produces the spellings) and #26 (dead code, deleted). Not worth it: #15
   (holdout t 1.3), #111 (week t 1.25, all from `entry`), #92 (at most
@@ -4575,3 +4576,176 @@ handoff: the site commit's message still names f473b99 (Next steps 0); the
 explainer has not been searched for the dropped band claim; and
 `elo_after_curves`' own note still says `write` drops it, until the next
 `curves.py elo` (both Known problems).
+
+## Session 2026-12-12, later — the grass contrast (#115), adopted
+
+**What it is.** Review finding #115 (`python3
+cache/overnight-20261212/finding.py 115`). A player's surface rating shrinks
+his record on that surface toward his rating on the other surfaces plus the
+tour's mean offset for it (`weights.derive_surface_weights`), and "the other
+surfaces" were all of them pooled: for grass, hard + clay + carpet. For a
+player with a thin grass record and a thick clay one that prior is mostly
+his clay rating, and clay is the surface least like grass. Grass is now
+contrasted with hard and carpet only; clay and hard keep all the other
+surfaces, so only grass ratings, and only grass prices, move. It is a knob:
+`surface_pool` in `fitted_params.json`, shipped as "Grass:Hard+Carpet"
+(`weights.SURFACE_POOL`; `TENNIS_SURFACE_POOL` overrides it and
+`price.DERIVATION_ENV` signs it; `backtest.py` writes it back and
+`tools/knobsweep.py` sweeps it). "all" is the old derivation byte for byte:
+`weights.build` gave identical files on four refit days, and the residual
+cache rebuilt with every pool named explicitly was identical to the shipped
+one (md5 1f6b73d3…). One pool feeds both the off-surface fit and its n_eff,
+so a shrinkage weight always matches the rating it shrinks toward.
+
+**How it was measured.** In an APFS clone on its own branch
+(`fix/grass-contrast`: 44e470e the knob with the default unchanged, 098d4c3
+the new default), by a measurement agent, then by a verifier who rebuilt all
+three caches from scratch and reproduced every number below. Two
+instruments, both paired on identical matches against "all", because
+neither is enough alone:
+
+- **backtest's full walk** (`tools/knobsweep.py`, 43,553 matches 2008–26,
+  `form_scale` fitted on the train half per value), which reaches the
+  2011–14 grass seasons; no player has a grass rating before 2011 (fewer
+  than 12 strong players), so 2008–10 grass prices are identical by
+  construction;
+- **the refit chain's residual cache** (`tools/curves.py build`, 28,856
+  matches 2015–26), before the curves and after them, each cache with its
+  own six curves on rolling folds (rule 33).
+
+| | full walk, before the curves | cache, before the curves | cache, after the curves |
+|---|---|---|---|
+| all | **−0.00045** (t 2.89, week 3.41) | −0.00040 (t 1.91, week 2.42) | −0.00044 (t 1.68, week 2.15; n 23,085) |
+| halves | train −0.00044 (t 2.61) / test −0.00046 (t 1.79, week 2.21) | −0.00025 (t 0.83) / −0.00056 (t 1.86) | −0.00045 (t 1.18) / −0.00042 (t 1.21) |
+| grass | −0.00411 (t 2.90, week 3.99); better in 13 of 15 seasons | −0.00380 (t 1.91, week 2.73); 9 of 11 | −0.00414 (t 1.78, week 2.65) |
+| clay / hard | identical | identical | +0.00013 (t 0.90, through `resid_prior`) / −0.00006 (t 0.56) |
+
+The headline moved 0.60787 → 0.60741 on the same 22,484 test matches (Brier
+0.21110 → 0.21089, accuracy 0.6566 → 0.6567), and no fitted constant moved.
+2,801 of the cache's 28,856 prices differ, all of them on grass; best of five
+(Wimbledon) −0.00170 before the curves (t 2.25) and −0.00185 after (t 2.04).
+Live = walk (rule 19) held on three dated prices, one per surface, to 1e-15;
+on grass, Cobolli v Cilic at Wimbledon 2025 (R16) now prices 0.2681, against
+0.3362 under "all".
+
+**V2 rejected.** Clay against hard and carpet as well
+("Grass:Hard+Carpet,Clay:Hard+Carpet") reads better overall on the walk,
+−0.00053 (t 3.11), but its clay change wins on train only (−0.00079 at t
+2.51) and loses on test (+0.00026); on the cache clay is worse (+0.00034, t
+1.20; first half +0.00084 at t 2.21; better in 4 of 12 seasons), and the
+whole is −0.00030 (t 1.32) with a first half of +0.000001. Rule 32.
+
+**Decision, and why.** V1 ships. Before the curves it wins on both halves in
+both instruments, in the same order; after them it keeps its size, so the
+curves do not hide it (rule 33); and its size per grass match is the
+finding's own −0.00412. The bar was an all-matches t above 2: the full walk
+clears it (2.89, week 3.41), the cache only on its week-clustered t (2.42;
+1.91 per match). The cache starts in 2015 and so misses the strong 2011–14
+grass seasons (−0.0064 to −0.0079 per grass match on the walk), which is
+where the walk's extra power comes from; on the span the two instruments
+share, backtest's test half, both read −0.00046 at t 1.79 (week 2.21). On
+the cache's per-match t alone the rule would have said no; that is recorded
+as a caveat, not explained away.
+
+**The refit.** a293532 (the squash of the branch) and the chain, 65a6701
+(`nice -n 10 sh tools/refit_chain.sh`, 23:17–23:44 EST, ALL GATES PASS; log
+`cache/logs/chain-20261212c.log`). The data were unchanged, so the expected
+values came back exactly: `weights.json` md5 6b66bbaa…, 0.60741 on 22,484, no
+fitted constant moved (`calibration_b_measured`, measured but not applied,
+1.0177 → 1.0162), `tools/residuals.json` md5 87b3cd80…; pairing the cache
+before #115 against the new one reproduced the clone's pairing byte for byte.
+Grass at 2026-12-12: serve tau 0.0092 (mean +0.0084), return tau 0.0128
+(mean −0.0284), 36 well-measured players (was 0.0086 / +0.0098, 0.0146 /
+−0.0303, 36); 451 players carry a grass rating (456); `backtest.py --gate`
+checks 3,386 surface-rating keys (3,396). `confidence.MEASURED_DEFICIT` was
+copied from the chain's `disagree.py bands` as 0.0172 / 0.0164 / 0.0594 (no
+match changed band), then `confidence.py fit` re-run.
+
+**Measured after the refit** (`cache/overnight-20261212/measure-final.md`,
+"#115 adopted"; before #115 in brackets). Ladder: per-player surface + form
+0.60898 [0.60944]; + in-event update 0.60748 (−0.00150, t 5.63); + air
+density 0.60741 (−0.00006, t 3.32); calibration 1.016 per player [1.018],
+OFF (+0.00010, t −2.62). Path sweep: three-stage on +0.00548 (t −10.18),
+in-event off +0.00148 (t −5.55), both +0.00679 (t −11.53), carry-over off
++0.01695 (t −13.72), no surface split +0.00392 (t −4.60) [+0.00346]. Elo
+(the Elos do not move; the price does): K 20 +0.01038 before the curves (t
+7.88) and +0.01480 after (t 10.78); surface-blended +0.00392 (t 3.28; halves
+t 2.26 / 2.38, both above 2 now [1.94 / 2.21]) and +0.00834 (t 6.72);
+main-tour K 16 +0.02021 / +0.02462. Curves: six, −0.00440 (0.60663 → 0.60223,
+4/4 folds; x2.5 −0.00451, k stays 1); leave-one-out `matches_28d` +0.00167,
+`age` +0.00087, `resid_prior` +0.00080, `entry` +0.00028, `form_spw`
++0.00023, `home` +0.00013, every bucket refit (the largest move 0.0019).
+Band surprise −0.0006 / +0.0049 / +0.0492 on the later half, −0.0065 /
++0.0059 / +0.0170 on the earlier; on the closing line GOOD +0.01722, FAIR
++0.01640, LOW +0.05943 — FAIR now 0.00082 below GOOD (se 0.0049), the wrong
+way round and inside the noise, as the tie before it was. Market gap 2025
++0.01619 [+0.01641], 2024 +0.01855 [+0.01891].
+
+The night against what shipped (f3a65ae), 28,736 identical matches, tonight
+minus shipped [before #115]:
+
+| matches | before the curves | after the curves |
+|---|---|---|
+| all | **−0.00204** (t 6.12, week 6.70) [−0.00163, t 6.79] | **−0.00219** (t 5.33, week 6.07; n 22,989) [−0.00175, t 5.46] |
+| first / second half | −0.00226 (t 4.17) / −0.00182 (t 4.69) | −0.00218 (t 3.57) / −0.00219 (t 4.00) |
+| grass | −0.00826 (t 3.15; n 3,064) [−0.00445] | −0.00653 (t 2.47) [−0.00235, t 1.99] |
+| Q or LL in it | −0.00371 (t 5.11) [−0.00349] | −0.00399 (t 4.37) [−0.00357] |
+| 2026, second half (889; no grass) | −0.00029 (t 0.26) | −0.00069 (t 0.45) [−0.00065] |
+| best of five | −0.00523 (t 4.42) [−0.00352] | −0.00340 (t 2.74; halves t 1.59 / 2.30) [−0.00151, t 1.78] |
+
+The per-match t of "all, before the curves" falls (6.79 → 6.12) while the
+gain grows: grass prices move further, so the per-match differences spread;
+the week-clustered t barely moves (6.90 → 6.70). Best of five now clears t 2
+after the curves, though not on its first half.
+
+**Caveats** (each also in the handoff's Known problems).
+
+- **Rule 35, the players.** Thin clay specialists' grass ratings (serve +
+  return) fall by up to 0.08: a thin hard record is a weaker prior than
+  their clay record was, so the weight on their own grass record rises —
+  Llamas Ruiz −0.0795 (w_serve 0.08 → 0.26), Burruchaga −0.0726 (0.07 →
+  0.32), Taberner −0.0619 (0.07 → 0.17), Moller −0.0535 (0.10 → 0.51),
+  Varillas, Dellien and Napolitano about −0.05; the largest rise Meligeni
+  Alves +0.0346. Over the 194 grass-rated players with ≥ 1,500 service
+  points the median move is −0.0019. Top players move ≤ 0.002 (Sinner
+  −0.0007, Alcaraz +0.0006, Djokovic −0.0007, Zverev −0.0000, Fritz +0.0006,
+  Medvedev +0.0019), clay-leaning ones more (Ruud −0.0113, Musetti −0.0053,
+  Darderi −0.0247). One price: Giron v Darderi on grass, the week of
+  2025-06-23 (Eastbourne), Giron 0.532 → 0.705; Giron won.
+- **Five players lose their grass rating.** The contrast reads the long
+  window's main-tour record only, and theirs has grass and clay but no hard
+  or carpet, so a Hard+Carpet pool has nothing to contrast with: Zdenek
+  Kolar (3,490 rated service points, mostly qualifying and Challengers; 4
+  clay and 1 grass match in that record), Louis Wessels (607), Mats Moraing
+  (46), N Sriram Balaji (8), Viktor Galovic (0). They price on grass at
+  their overall rating, without the grass mean offset their rated opponents
+  carry — the existing fallback for a missing surface entry.
+- **The orders disagree across V1 and V2** (rule 32, as `prior_evidence`'s
+  did): V2 leads on train (−0.00069 against −0.00044), V1 on test (−0.00046
+  against −0.00038); V2 minus V1 is −0.00025 (t 2.51) on train and +0.00008
+  (t 0.76) on test. V2 differs from V1 only on clay, and that clay change
+  fails on test and on the cache, so V1 is chosen on that, not read off the
+  test half.
+- **The cache instrument alone is borderline**: t 1.91 per match before the
+  curves (week 2.42), t 1.68 after (week 2.15). The clear pass is the full
+  walk's.
+
+**This docs pass.** The handoff (the state, Known problems with the four
+caveats, Next steps with #115's item done and the rest renumbered, the
+knobsweep command, the overrides and write-back keys), `measurements.md`,
+the README's numbers and its example (P(Sinner) 0.6394 → 0.6380: clay
+ratings did not move, the curves and residual traits refit on the new cache
+did), the review's status table (fixed 101, partly 10, not adopted 2, open
+6, refuted 2, not worth it 6, explainer 1; its Next-steps references
+renumbered), `confidence.py`'s band history, `test_log_loss_note`,
+`curves_note`, `surface_pool_note` and the `_note` template in
+`tools/curves.py`, then `curves.py write`, which changed the note only:
+every curve value as it was, so `elo_after_curves` was kept, and
+`data/player_traits.json` byte-identical. No value in `fitted_params.json`
+moved; the dated weights caches re-derive once, since the signature stamps
+that file.
+**Not done here:** the site branch (`../Tennis-site` 6ad78e8, built from
+7b4eb66) predates #115 and needs a rebuild, new golden hashes and a new
+browser check (Next steps 0); the explainer still quotes 0.60787. What the
+clone left in the scratchpad worth keeping is in
+`cache/overnight-20261212/grass115/`.
