@@ -75,16 +75,19 @@ polish the same night changed text and tooling only: the band panel no longer
 says the closing-line check sorts all three bands, the k 1.25 figure is
 re-measured on the cache of the time (6dd6f4d: −0.00014 at t −1.1; after
 #115 the grid shows the same small edge), and `curves.py write` keeps
-`elo_after_curves` when no curve value moves. The static site is rebuilt
+`elo_after_curves` when no curve value moves. A final check after #115
+(eafe6c9) corrected notes and passages that still quoted the numbers before
+it. The static site is rebuilt
 from this branch on a branch of the same name in `../Tennis-site`, also local:
-one commit on origin/main (6ad78e8, built from the polish commit 7b4eb66: it
-asked its 136 golden questions with 0 errors, and its browser check passed on
-2026-12-12, 136 of 136 answers matching the local app). **That build
-predates #115**, which moved grass prices, so the site needs a rebuild, new
-golden hashes and a new browser check (Next steps 0). The explainer was
-refreshed the same night, also before #115 (it quotes 0.60787). Known
-problems and Next steps list every item left open. **Start at Next steps
-item 0.**
+one commit on origin/main, dfbc797, built on 2026-12-13 from eafe6c9, after
+#115 (136 golden questions, 0 errors; 82 of the 136 golden hashes differ from
+the pre-#115 build's — every price and player page, 4 Wimbledon simulations,
+3 player lists, meta and variables — and `cache/overnight-20261212/sitecheck.js`
+carries the new ones). **Its browser check has not run yet** (the commit
+message says "Browser check: pending"; Next steps 0). The explainer was
+refreshed after #115 on 2026-12-13 and quotes 0.60741; what it still leaves
+stale is in Known problems. Known problems and Next steps list every item
+left open. **Start at Next steps item 0.**
 
 **Earlier handover (2026-12-10).** **A review, and the fixes it asked
 for.** The user asked for the project's flaws: 74 findings, each checked by a
@@ -2261,6 +2264,18 @@ list, with a status per finding, is the table at the end of
   seasons the cache does not reach (−0.0064 to −0.0079 per grass match); on
   the span both instruments share, backtest's test half, both read −0.00046
   at t 1.79 (week 2.21).
+- **After the curves #115 moves prices on every surface, and one can jump**
+  (`fitted_curves.json`, `data/player_traits.json`): only grass prices move
+  before the curves, but the six curves and the traits are refit on the new
+  residuals and `resid_prior` reads y − p over grass matches too — on the
+  cache clay +0.00013 (t 0.90) and hard −0.00006 after the curves. A price
+  jumps where a player's `resid_prior` crosses a bucket edge of that
+  step-shaped curve: Zverev v Fritz on hard, curves on, 0.5992 → 0.6154,
+  Zverev's `resid_prior` 0.03999 → 0.04078 across the 0.04 edge (+0.0067 →
+  +0.0240). In the site's golden answers every hard and clay price with the
+  curves on moved, by up to 0.009 apart from Zverev's (0.016 on hard, 0.012
+  on clay), and none with them off. A property of a bucketed curve, which
+  any refit can trigger, not a fault of #115.
 
 **From the night's final review and its reports (2026-12-12):**
 
@@ -2287,8 +2302,11 @@ list, with a status per finding, is the table at the end of
 - **Every `cache/weights_<day>.json` re-derives once** (`price.cache_signature`
   hashes `weights.py`, `ratings.py`, `load.py` and `fit.py`, and stamps
   `fitted_params.json` and the supplement); the site's `Book.before(start)`
-  books re-derive too. Time only. #115 changed `weights.py` (a293532) and
-  its docs pass edits notes in `fitted_params.json`, so it happens once more.
+  books re-derive too. Time only. #115 changed `weights.py` (a293532), and
+  its docs pass (87fc9c9) and the final check (eafe6c9) edit notes in
+  `fitted_params.json`, so it happens once more (the site build of eafe6c9
+  re-derived its one pre-event book: equal to the previous build's but for
+  the signature).
 - **Event ids re-key when a venue is added** (`tools/ta/emit.py`,
   `features.event_key`): an id is md5 over (start, event key), and the key
   turns from ("name", …) to ("venue", …) when the venue is placed —
@@ -2342,13 +2360,20 @@ list, with a status per finding, is the table at the end of
 - **The site must be built from 65a6701 or later** (`tools/build_site.py`):
   an older build carries the old fits, the old in-event step and, before
   65a6701, the old grass contrast. The site branch `overnight-20261212` in
-  `../Tennis-site` is one commit on origin/main, 6ad78e8, built from this
-  branch's late polish commit 7b4eb66 (136 questions, 0 errors; its browser
-  check passed, 136 of 136 in 123 s) — **before #115, so it is stale**: its
-  fitted files, grass prices and golden hashes are those before #115. Rebuild it,
-  regenerate the hashes and `sitecheck.js`, and repeat the browser check
-  (Next steps 0). The public site still serves the 2026-12-10 build (114
-  questions), which the explainer's §18 no longer describes.
+  `../Tennis-site` is one commit on origin/main, dfbc797, built on 2026-12-13
+  from eafe6c9 (136 questions, 0 errors; every embedded code and fitted file
+  equals this branch's). Against the pre-#115 build (6ad78e8, browser-checked
+  136 of 136 on 2026-12-12) 82 of the 136 golden hashes changed: all 53
+  prices, all 20 player pages, 4 of 26 simulations (Wimbledon), 3 of 5 player
+  lists (two players lose "Grass" from their surfaces), meta and variables;
+  with the curves off only grass prices moved. **Its browser check is
+  pending** (Next steps 0): the regenerated `cache/overnight-20261212/sitecheck.js`
+  should read 136 of 136 (the 6ad78e8 snippet, kept as `sitecheck-6ad78e8.js`,
+  would miss 82); `sitecheck_selftest.py` passes against the new build. The
+  snippet's header note names dfbc797: amending the site commit again (to
+  record the check) changes its id and leaves that note stale, not its hash
+  list. The public site still serves the 2026-12-10 build (114 questions),
+  which the explainer's §18 no longer describes.
 - **Two of the night's figures come from an earlier cache**: the in-event
   weight sweep (`tools/_pathsweep/event_w.json`: w 3 and 4 beat 2 on the
   test half, 2.5 and 3 tie the train half, so `event_update_w` stays 2) on
@@ -2363,19 +2388,28 @@ list, with a status per finding, is the table at the end of
   both notes quote that; on the cache after #115 the antisym grid shows the
   same small edge (x2.5 −0.00451 against −0.00440), not re-run paired
   (`cache/overnight-20261212/kcheck-final.txt`).
-- **For the explainer's next refresh**: it predates #115 — the headline is
-  now 0.60741 (Brier 0.21089), the Elo margins +0.01038 / +0.00392 before
-  the curves, the curves −0.00440, the band's closing-line check FAIR below
-  GOOD, and a player's grass rating is contrasted with his hard and carpet
-  record only; check whether a section describes the surface contrast. §07
-  calls age the widest curve by 0.055 against `matches_28d`'s 0.054 (after
-  #115: 0.055 against 0.053), which a refit can flip; the
+- **The explainer was refreshed after #115** (2026-12-13, version
+  1797138266-bf0f: 0.60741, the Elo margins, the curves, the layer tables,
+  the band table with FAIR a hair below GOOD on the closing line, the market
+  buckets, and a §04 paragraph on the grass contrast).
+  **What it still carries that nobody re-measured**, for its next refresh:
+  §06's trait examples (Cobolli +0.116 over 173 rows, Tien, Bublik, Shelton,
+  Dellien, Bagnis) differ from `data/player_traits.json` (Cobolli 0.102 over
+  188 now), and did before #115 — check whether the file stores the shrunk
+  value before replacing them; §15's "Accuracy is 2.9 percentage points
+  worse" (the 2026-12-12 m4 reads 1.5 points in 2025, 0.6519 against 0.6669,
+  and 2.6 in 2024); the `blend.py` weights and "closes 2% of the gap", which
+  the chain does not run; the paired k 1.25 figure (0.00015 at t 1.1, an
+  earlier cache's); §11's layoff, cold-form and thin terms, from the
+  2026-09-16 derivation; and the dated `matches_28d` history "(−0.019 to
+  −0.039)", whose coldest bucket now reads −0.038. §07 calls age the widest
+  curve by 0.055 against `matches_28d`'s 0.053, which a refit can flip; the
   stamp sets 80,652 main-tour matches beside 135k qualifying/Challenger rows
   with stats (195,539 in all), and §09 keeps the dated "105,000" on
-  purpose; §18 says 136 golden questions, true of the public site only
-  after the push. Also look for the claim the band panel dropped in the
-  late polish (that the closing-line check sorts the bands; GOOD and FAIR
-  tie on it since 2026-12-12): the explainer was not searched for it.
+  purpose; §18 says the public copy is a snapshot of the last refit and asks
+  136 golden questions, true of the public site only after the push. The
+  page shows the unpushed `overnight-20261212` numbers: if that branch is
+  dropped or changed, bring the page back in line with main.
 - **Scratch clones of the night can be deleted**:
   `/private/tmp/claude-501/s/192650824298/scratchpad/clones/` (refit-b,
   docs-pass, the per-group clones, and #115's grass115* and docs115),
@@ -2383,7 +2417,10 @@ list, with a status per finding, is the table at the end of
   `/private/tmp/claude-501/s/192650824298/scratchpad/work/grass115/` and
   `/private/tmp/claude-501/s/192650824298/scratchpad/work/grass115-verify/`
   (#115's caches, pairings and logs, 236 MB; what is worth keeping was
-  copied to `cache/overnight-20261212/grass115/`); the scratchpad is wiped after about
+  copied to `cache/overnight-20261212/grass115/`), and the site rebuild's
+  and the final check's scratch,
+  `/private/tmp/claude-501/s/192650824298/scratchpad/site115/` and
+  `/private/tmp/claude-501/s/192650824298/scratchpad/final115/`; the scratchpad is wiped after about
   three idle days anyway, and everything kept is in
   `cache/overnight-20261212/`.
 - Resolved in the docs commit, listed so the reports' concerns can be
@@ -2471,13 +2508,14 @@ number. Most valuable first.
 
 0. **Review, merge and push — the user's call.** Two local branches:
    `overnight-20261212` here (main f3a65ae plus the night's commits, the
-   last of them #115 and its refit, a293532 and 65a6701) and
+   last of them #115 and its refit, a293532 and 65a6701, then the docs pass
+   87fc9c9 and the final check eafe6c9) and
    `overnight-20261212` in `../Tennis-site` (the static site: one commit on
-   origin/main, 6ad78e8, built from the late polish commit 7b4eb66 and checked
-   in the browser: 136 of 136 answers match the local app). **That site
-   build predates #115**, which moved grass prices: before the push, rebuild
-   it from this branch (`tools/build_site.py`), regenerate the hashes and
-   the snippet, and repeat the browser check below. Look first at (a) the state paragraph at the top
+   origin/main, dfbc797, built on 2026-12-13 from eafe6c9, after #115; its
+   golden hashes and the snippet are regenerated). **Its browser check has
+   not run yet**: before the push, run it as below and expect 136 of 136,
+   then let the site commit's message say so (it reads "Browser check:
+   pending"). Look first at (a) the state paragraph at the top
    and the status table at the end of `docs/review-20261211.md`; (b) the measurement record,
    `cache/overnight-20261212/measure-final.md`, which has every number above
    with its log (its "#115 adopted" section first); (c) the changes that
@@ -2494,8 +2532,11 @@ number. Most valuable first.
    sorts the same way" was reworded on
    2026-12-12, late (Known problems: resolved), and the site rebuilt and its
    hashes and snippet regenerated from that commit (all 136 hashes as before).
-   The site's browser check of 6ad78e8 ran on 2026-12-12 and passed (136 of
-   136 in 123 s, the page served from 127.0.0.1). To repeat it after any rebuild: serve
+   The site's browser check of 6ad78e8, the build before #115, ran on
+   2026-12-12 and passed (136 of 136 in 123 s, the page served from
+   127.0.0.1); the rebuilds after #115 (f1cc081 from 87fc9c9, then dfbc797
+   from eafe6c9, whose 136 answers are identical to f1cc081's) have not been
+   checked in a browser. To repeat it after any rebuild: serve
    `../Tennis-site` on 127.0.0.1 (a temporary `site` entry in the tracked
    `.claude/launch.json`, `python3 -m http.server 8766`, restored after;
    `crypto.subtle` needs localhost, and the page fetches Pyodide 0.27.7
@@ -2508,8 +2549,9 @@ number. Most valuable first.
    there before a model error would. After any rebuild, regenerate the
    hashes and the snippet (`golden_hashes.py`, `make_sitecheck.py` beside
    it; `sitecheck_selftest.py` re-checks the JS hashing against Python).
-   The site commit's message says it was checked and names the commit it
-   was built from (7b4eb66; a rebuild names its own). Then merge both into
+   The site commit's message names the commit it was built from (eafe6c9;
+   a rebuild names its own) and says "Browser check: pending" until the
+   check passes. Then merge both into
    their mains and push both; nothing
    was pushed overnight. After the push the same hashes (the regenerated
    ones) check the public URL; the 2026-12-10 hashes are obsolete (all 69

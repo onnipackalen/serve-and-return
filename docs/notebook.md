@@ -4749,3 +4749,24 @@ that file.
 browser check (Next steps 0); the explainer still quotes 0.60787. What the
 clone left in the scratchpad worth keeping is in
 `cache/overnight-20261212/grass115/`.
+
+**Afterwards (2026-12-13).** The explainer was refreshed after #115 (version
+1797138266-bf0f: 0.60741, the Elo margins, the curves and layer tables, the
+band table, the market buckets, and a §04 paragraph on the grass contrast);
+what it still carries unmeasured is in the handoff's Known problems. The
+site was rebuilt from 87fc9c9 (f1cc081: 136 questions, 0 errors; 82 of the
+136 golden hashes changed — all 53 prices, all 20 player pages, 4 Wimbledon
+simulations, 3 player lists, meta and variables; with the curves off only
+grass prices moved, and with them on a hard-court price can jump where a
+player's `resid_prior` crosses a bucket edge: Zverev v Fritz 0.5992 →
+0.6154, his trait 0.03999 → 0.04078 across 0.04). A final check then found
+three `fitted_params.json` notes still quoting 6dd6f4d's numbers as the
+current ones (`event_update_note`, `three_stage_note`, `bo5_scale_note`),
+the `resid_prior` curve's ends and `entry`'s and `age`'s cost of dropping
+quoted from before #115 in the handoff and `measurements.md`, an `app.py`
+comment pointing at the wrong Next steps item, and a handoff command that set
+an override on an undated price, which reads `weights.json` and never sees
+it; all fixed in eafe6c9 (notes, docs, a comment and a tool's usage line
+only), and the site rebuilt from it as dfbc797, its 136 answers identical
+to f1cc081's. The browser check of the rebuilt site is pending (Next steps
+0).
