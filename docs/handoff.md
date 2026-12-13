@@ -61,9 +61,9 @@ says the closing-line check sorts all three bands, the k 1.25 figure is
 re-measured on the final cache (−0.00014 at t −1.1), and `curves.py write`
 keeps `elo_after_curves` when no curve value moves. The static site is rebuilt
 from this branch on a branch of the same name in `../Tennis-site`, also local:
-one commit on origin/main (first c4c3b8c from f473b99, amended to be built from
-the polish commit; it asked its 136 golden questions with 0 errors, but its
-browser check has not run — Next steps 0). The explainer was refreshed the
+one commit on origin/main (6ad78e8, built from the polish commit 7b4eb66: it
+asked its 136 golden questions with 0 errors, and its browser check passed on
+2026-12-12, 136 of 136 answers matching the local app). The explainer was refreshed the
 same night. Known problems and Next steps list every item left open. **Start
 at Next steps item 0.**
 
@@ -537,7 +537,7 @@ code (`model.json`); in the browser, Pyodide restores them and
 `tools/site/web_boot.py` answers the page's `/api/...` calls with
 `app.ROUTES` -- the same functions, so the "computes nothing of its own" rule
 holds. Its answers are checked against the local ones
-(`cache/tennis-site-golden.json`: 114 questions on 2026-12-10, all 114 matched the local build that day; 136 since the 2026-12-12 build, whose browser check is Next steps 0). It is read-only (POST answers
+(`cache/tennis-site-golden.json`: 114 questions on 2026-12-10, all 114 matched the local build that day; 136 since the 2026-12-12 build, all 136 matched in the browser that night). It is read-only (POST answers
 an error), credits the sources and states the share-alike licence on the
 page and in its README. The user chose this knowing the app was local-only
 by design ("Binding to 0.0.0.0 would be republishing it"): the code repo
@@ -2248,10 +2248,9 @@ list, with a status per finding, is the table at the end of
 - **The site must be built from 6dd6f4d or later** (`tools/build_site.py`):
   an older build carries the old fits and the old in-event step. The site
   branch `overnight-20261212` in `../Tennis-site` is one commit on
-  origin/main, built from this branch's late polish commit (first c4c3b8c
-  from f473b99, amended after the polish: 136 questions, 0 errors, the same
-  136 golden hashes). **Its browser check has not run** (Next steps 0), and
-  the public site still serves the 2026-12-10 build (114 questions), which
+  origin/main, 6ad78e8, built from this branch's late polish commit 7b4eb66
+  (136 questions, 0 errors; its browser check passed, 136 of 136 in 123 s).
+  The public site still serves the 2026-12-10 build (114 questions), which
   the explainer's §18 no longer describes.
 - **Two of the night's figures come from an earlier cache**: the in-event
   weight sweep (`tools/_pathsweep/event_w.json`: w 3 and 4 beat 2 on the
@@ -2365,8 +2364,8 @@ number. Most valuable first.
 0. **Review, merge and push — the user's call.** Two local branches:
    `overnight-20261212` here (main f3a65ae plus the night's commits) and
    `overnight-20261212` in `../Tennis-site` (the static site: one commit on
-   origin/main, first c4c3b8c from f473b99, amended to be built from the late
-   polish commit). Look first at (a) the state paragraph at the top
+   origin/main, 6ad78e8, built from the late polish commit 7b4eb66 and checked
+   in the browser: 136 of 136 answers match the local app). Look first at (a) the state paragraph at the top
    and the status table at the end of `docs/review-20261211.md`; (b) the measurement record,
    `cache/overnight-20261212/measure-final.md`, which has every number above
    with its log; (c) the three changes that move prices most — the in-event
@@ -2379,7 +2378,8 @@ number. Most valuable first.
    side. The band panel's "it sorts the same way" was reworded on
    2026-12-12, late (Known problems: resolved), and the site rebuilt and its
    hashes and snippet regenerated from that commit (all 136 hashes as before).
-   **Then run the site's browser check, which has not run**: serve
+   The site's browser check ran on 2026-12-12 and passed (136 of 136 in
+   123 s, the page served from 127.0.0.1). To repeat it after any rebuild: serve
    `../Tennis-site` on 127.0.0.1 (a temporary `site` entry in the tracked
    `.claude/launch.json`, `python3 -m http.server 8766`, restored after;
    `crypto.subtle` needs localhost, and the page fetches Pyodide 0.27.7
@@ -2392,11 +2392,8 @@ number. Most valuable first.
    there before a model error would. After any rebuild, regenerate the
    hashes and the snippet (`golden_hashes.py`, `make_sitecheck.py` beside
    it; `sitecheck_selftest.py` re-checks the JS hashing against Python).
-   Say in the site commit's message that it was checked, as 2026-12-10's
-   did, and fix the commit it names: the message (b46646a) still says
-   "Built by tools/build_site.py from serve-and-return f473b99", because
-   the polish amend kept it, but every file it ships is 7b4eb66's (checked
-   file by file). Then merge both into their mains and push both; nothing
+   The site commit's message says it was checked and names the commit it
+   was built from (7b4eb66). Then merge both into their mains and push both; nothing
    was pushed overnight. After the push the same hashes check the public
    URL; the 2026-12-10 hashes are obsolete (all 69 questions asked both
    days changed).
