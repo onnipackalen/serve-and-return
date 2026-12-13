@@ -55,12 +55,17 @@ each). Elo given the same results (K 20): margin +0.00992 before the curves
 baseline (#18): +0.00346 (t 2.93) and +0.00788 (t 6.42)**; main-tour Elo (K
 16) +0.01975 / +0.02417. Six curves, −0.00441, 4/4 folds. Market gap before
 the curves: 2025 +0.01641 (2,393 matches), 2024 +0.01891 (2,516). No fitted
-constant moved (the flat-optimum rule; notebook, Session 2026-12-12). The
-static site is rebuilt from this branch on a branch of the same name in
-`../Tennis-site`, also local (c4c3b8c, built from f473b99; it asked its 136
-golden questions with 0 errors, but its browser check has not run — Next
-steps 0). The explainer was refreshed the same night. Known problems and
-Next steps list every item left open. **Start at Next steps item 0.**
+constant moved (the flat-optimum rule; notebook, Session 2026-12-12). A late
+polish the same night changed text and tooling only: the band panel no longer
+says the closing-line check sorts all three bands, the k 1.25 figure is
+re-measured on the final cache (−0.00014 at t −1.1), and `curves.py write`
+keeps `elo_after_curves` when no curve value moves. The static site is rebuilt
+from this branch on a branch of the same name in `../Tennis-site`, also local:
+one commit on origin/main (first c4c3b8c from f473b99, amended to be built from
+the polish commit; it asked its 136 golden questions with 0 errors, but its
+browser check has not run — Next steps 0). The explainer was refreshed the
+same night. Known problems and Next steps list every item left open. **Start
+at Next steps item 0.**
 
 **Earlier handover (2026-12-10).** **A review, and the fixes it asked
 for.** The user asked for the project's flaws: 74 findings, each checked by a
@@ -1651,7 +1656,8 @@ data/sackmann/atp/*.csv + data/manual_matches.csv (tools/ta/: results, seeds, en
 **Current (2026-12-12): six curves, −0.00441** at k=1, 4 folds of 4 (no
 curves 0.60707 → 0.60266; 57,722 player-rows = 28,861 matches of the cache
 the shipped path built on the restored data; x2.5 −0.00454, and k 1.25
-against k 1, measured paired, −0.00015 at t −1.1, so k stays 1). "Alone"
+against k 1, measured paired on the same 23,089 test matches of this cache,
+−0.00014 at t −1.1, week t −1.0, halves t −1.0 / −0.5, so k stays 1). "Alone"
 is each curve's own out-of-sample fit; "cost of dropping" is leave-one-out
 from the six:
 
@@ -2212,14 +2218,15 @@ list, with a status per finding, is the table at the end of
 - **GOOD and FAIR tie on the closing line** (0.0170 each; FAIR − GOOD
   +0.00002, se 0.0049): the band sorts the walk's surprise on both halves,
   not the market deficit. Next steps 6.
-- **The page still says the closing-line check sorts the bands**: the band
-  panel in `web/app.js` ("it is the independent check on the band … and it
-  sorts the same way"), with the same claim in `app.py`'s comment beside
-  `C.MEASURED_DEFICIT` and in `confidence.py`'s docstring ("the band below
-  sorts it"). Since 2026-12-12 GOOD and FAIR tie, so drop the claim. Left
-  for the user: `web/app.js` and both `.py` files ship in the site, which
-  was built and its golden answers hashed before this was found, so the
-  edit means rebuilding the site (Next steps 0).
+- **Resolved 2026-12-12, late: the page no longer says the closing-line
+  check sorts the bands.** The band panel in `web/app.js` said "it sorts the
+  same way", `app.py`'s comment beside `C.MEASURED_DEFICIT` "it sorts by band
+  too" and `confidence.py`'s docstring "the band below sorts it" (its `BANDS`
+  comment too: "monotone … on the closing line"). Now the panel says LOW
+  comes out clearly worse on the check but GOOD and FAIR level, so the step
+  between those two rests on the band's own measurement, and the comments
+  say the same. The site was rebuilt from the polish commit: 136 questions,
+  0 errors, and 0 of the 136 golden hashes changed (text only).
 - **Calibration is switched on or off on the test half** (`backtest.py`:
   `use_cal = ll_cal < ll_uncal` on test numbers) — a look at the test set
   inside a shipped decision. It has said OFF at every refit since 2026-09-11.
@@ -2235,21 +2242,24 @@ list, with a status per finding, is the table at the end of
   first reconstructed United Cup (2027) will. Next steps 9.
 - **The site must be built from 6dd6f4d or later** (`tools/build_site.py`):
   an older build carries the old fits and the old in-event step. The site
-  branch `overnight-20261212` in `../Tennis-site` is built from this
-  branch's docs commit (c4c3b8c from f473b99: 136 questions, 0 errors).
-  **Its browser check has not run** (Next steps 0), and the public site
-  still serves the 2026-12-10 build (114 questions), which the explainer's
-  §18 no longer describes.
-- **Three of the night's figures come from an earlier cache**: k 1.25
-  against k 1 paired (−0.00015 at t −1.1, as `curves_note` and
-  `fitted_curves.json`'s note quote it, without saying so) was run on
-  acc-qc's cache; the in-event weight sweep (`tools/_pathsweep/event_w.json`:
-  w 3 and 4 beat 2 on the test half, 2.5 and 3 tie the train half, so
-  `event_update_w` stays 2) on the event-shift branch's 22,390 test
-  matches, before the data were restored; and the entry curve's fall
-  (+0.00097 → +0.00029 to drop) is put down to the re-dated qualifying and
-  the every-level workload without a measured split. Re-run them on the
-  final cache. Next steps 6.
+  branch `overnight-20261212` in `../Tennis-site` is one commit on
+  origin/main, built from this branch's late polish commit (first c4c3b8c
+  from f473b99, amended after the polish: 136 questions, 0 errors, the same
+  136 golden hashes). **Its browser check has not run** (Next steps 0), and
+  the public site still serves the 2026-12-10 build (114 questions), which
+  the explainer's §18 no longer describes.
+- **Two of the night's figures come from an earlier cache**: the in-event
+  weight sweep (`tools/_pathsweep/event_w.json`: w 3 and 4 beat 2 on the
+  test half, 2.5 and 3 tie the train half, so `event_update_w` stays 2) on
+  the event-shift branch's 22,390 test matches, before the data were
+  restored; and the entry curve's fall (+0.00097 → +0.00029 to drop) is put
+  down to the re-dated qualifying and the every-level workload without a
+  measured split. Re-run them on the final cache. Next steps 6. **The third
+  was re-run on 2026-12-12, late**: k 1.25 against k 1, which `curves_note`
+  and `fitted_curves.json`'s note quoted from acc-qc's cache (−0.00015 at t
+  −1.1), is −0.00014 at t −1.1 on the final cache (week t −1.0, halves t
+  −1.0 / −0.5, 23,089 test matches; k 1.5 +0.00011, t 0.4), and both notes
+  now quote that (`cache/overnight-20261212/kcheck-final.txt`).
 - **For the explainer's next refresh**: §07 calls age the widest curve by
   0.055 against `matches_28d`'s 0.054, which the next refit can flip; the
   stamp sets 80,652 main-tour matches beside 135k qualifying/Challenger rows
@@ -2347,8 +2357,9 @@ number. Most valuable first.
 
 0. **Review, merge and push — the user's call.** Two local branches:
    `overnight-20261212` here (main f3a65ae plus the night's commits) and
-   `overnight-20261212` in `../Tennis-site` (the static site, c4c3b8c,
-   built from f473b99). Look first at (a) the state paragraph at the top
+   `overnight-20261212` in `../Tennis-site` (the static site: one commit on
+   origin/main, first c4c3b8c from f473b99, amended to be built from the late
+   polish commit). Look first at (a) the state paragraph at the top
    and the status table at the end of `docs/review-20261211.md`; (b) the measurement record,
    `cache/overnight-20261212/measure-final.md`, which has every number above
    with its log; (c) the three changes that move prices most — the in-event
@@ -2358,8 +2369,9 @@ number. Most valuable first.
    (`price.format_scale`, `backtest.fit_scales`); then `git log main..overnight-20261212`, one
    squash commit per group, each naming its findings. Price a few names in
    the app (`python3 tennis.py app`) and on the site branch's page side by
-   side. Decide on the band panel's "it sorts the same way" (Known
-   problems): rewording it means rebuilding the site and its hashes first.
+   side. The band panel's "it sorts the same way" was reworded on
+   2026-12-12, late (Known problems: resolved), and the site rebuilt and its
+   hashes and snippet regenerated from that commit (all 136 hashes as before).
    **Then run the site's browser check, which has not run**: serve
    `../Tennis-site` on 127.0.0.1 (a temporary `site` entry in the tracked
    `.claude/launch.json`, `python3 -m http.server 8766`, restored after;
@@ -2421,9 +2433,10 @@ number. Most valuable first.
    (GOOD and FAIR tie); publish the market gap after the curves; start a
    frozen, timestamped forward price log at a git tag; re-test the
    three-stage serve with the own/age prior its stage fits never got (#67);
-   re-run on the final cache the three figures that came from an earlier
-   one (k 1.25 against 1, the `event_w` sweep, the entry curve's split —
-   Known problems).
+   re-run on the final cache the two figures that came from an earlier one
+   (the `event_w` sweep and the entry curve's split — Known problems; the
+   third, k 1.25 against 1, was re-run on 2026-12-12, late: −0.00014, t
+   −1.1, k stays 1).
 7. **Totals, before buying totals odds** (#118, #119, and the first
    review's #9). Centre the density index and price indoor at the venue's
    conditioned air; measure the serve shift on points and games instead of
@@ -2448,7 +2461,8 @@ number. Most valuable first.
    final review's two open halves), with the live Q2 price that drops Q1;
    the as-of fallback for direct entrants (351 of 4,468 opening-round rows);
    `m4.record`'s drop causes; `_gate_qc_table`'s round codes; Laver Cup and
-   United Cup coded 'D'; the band panel's sorting claim (Known problems);
+   United Cup coded 'D' (the band panel's sorting claim, listed here before,
+   was reworded on 2026-12-12, late);
    one list for the Q1–Q4 codes (`price._QUAL_ORDER`, `price.ROUND_CODES`
    and `load.qc_records`' order map keep their own beside
    `load.QUAL_ROUNDS` — order maps, not prefix tests, so the final review's
@@ -2535,7 +2549,7 @@ python3 tools/curves.py build           # ~2 min (features.build; TENNIS_EXTRA=1
 python3 tools/curves.py add <candidates>   # forward selection: each candidate alone onto the shipped set
 python3 tools/curves.py reliability     # split-half reliability of the per-player traits (rule 17)
 python3 tools/curves.py loo && python3 tools/curves.py write   # write also refreshes data/player_traits.json; --k= on both
-python3 tools/curves.py elo             # elo_after_curves into fitted_params.json; `write` drops it, so run this after any write that changes the curves
+python3 tools/curves.py elo             # elo_after_curves into fitted_params.json; `write` keeps it when no curve value moves (a note-only rewrite) and drops it, saying so, when one does -- then run this
 python3 tools/curves.py antisym --logit   # the shipped six by default: matches_28d home age form_spw resid_prior entry
 python3 confidence.py fit
 python3 tools/odds/m4.py 2025           # vs the closing line; writes data/market_check.json for the app's model tab (also 2024)

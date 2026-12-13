@@ -6,7 +6,9 @@
     python3 tools/curves.py antisym --logit  score the shipped set (ADOPTED) as price.py applies it
     python3 tools/curves.py add <names>      each candidate alone onto the shipped set
     python3 tools/curves.py loo              the cost of dropping each shipped curve
-    python3 tools/curves.py write            write fitted_curves.json
+    python3 tools/curves.py write            write fitted_curves.json (keeps
+                                             elo_after_curves unless a curve
+                                             value moved)
     python3 tools/curves.py selftest         synthetic check of the paired application
     python3 tools/curves.py elo              the shipped price, curves and all,
                                              against backtest's two Elos
@@ -908,6 +910,7 @@ ADOPTED = ["matches_28d", "home", "age", "form_spw", "resid_prior", "entry"]
 
 OUT = os.path.join(ROOT, "fitted_curves.json")
 TRAITS = os.path.join(ROOT, "data", "player_traits.json")
+PARAMS = os.path.join(ROOT, "fitted_params.json")
 
 
 def _shipped_names():
@@ -1060,7 +1063,9 @@ def write(rows, names=None, k=None, path=None):
             "restored and with the quarter-finals dropped. The six refitted on the restored "
             "data (57,722 player-rows = 28,861 matches) are worth -0.00441 (no curves "
             "0.60707 -> 0.60266, 4 folds of 4; x2.5 = k 1.25 -0.00454, and k=1.25 against "
-            "k=1 measured paired -0.00015 at t -1.1 -- k stays 1). Cost of dropping "
+            "k=1 measured paired on the same 23,089 test matches -0.00014 at t -1.1, week "
+            "t -1.0, halves t -1.0 / -0.5 (acc-qc's cache, earlier the same day, gave "
+            "-0.00015) -- k stays 1). Cost of dropping "
             "(2026-12-12): matches_28d +0.00171, age +0.00084, resid_prior +0.00083, entry "
             "+0.00029, form_spw +0.00022, home +0.00012; re-added, event_gwp -0.00000 and "
             "event_sets_lost +0.00008. conv in place of resid_prior measured -0.00073 and "
@@ -1246,6 +1251,11 @@ def selftest(n=30000, beta=0.06, seed=2026):
     with the half weight antisym applied, on every synthetic match, so a
     file that loses the "match_level" tag (and would apply the twin twice
     live) fails here.
+
+    And `curves.py write` (write_command) must keep fitted_params.json's
+    elo_after_curves byte for byte when no curve value moves, and drop it,
+    saying `curves.py elo` is needed, when one does -- checked on a
+    stand-in file in a temporary directory, never the shipped one.
     """
     import contextlib
     import io
@@ -1338,6 +1348,34 @@ def selftest(n=30000, beta=0.06, seed=2026):
         check(best["doubled"] <= 1.0,
               f"match-level applied twice instead: best x{best['doubled']:g}"
               f" -- the double count this guards against")
+
+        # `curves.py write` and elo_after_curves, on a stand-in
+        # fitted_params.json beside the file the last name's write() just
+        # wrote: the same rows and k again move no curve value, so the block
+        # stays byte for byte; k 1.25 moves k, so it goes, and the command
+        # says to run `curves.py elo`
+        params = os.path.join(tmp.name, "fitted_params.json")
+        with open(params, "w") as fh:
+            json.dump({"form_scale": 0.7, "elo_after_curves": {"k": 1.0}},
+                      fh, indent=2)
+        with open(params, "rb") as fh:
+            was = fh.read()
+        with contextlib.redirect_stdout(io.StringIO()):
+            moved = write_command(rows, [nm], k=1.0, path=path, params=params)
+        with open(params, "rb") as fh:
+            kept = not moved and fh.read() == was
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            moved = write_command(rows, [nm], k=1.25, path=path, params=params)
+        with open(params) as fh:
+            left = json.load(fh)
+        gone = (moved and "elo_after_curves" not in left
+                and left == {"form_scale": 0.7}
+                and "python3 tools/curves.py elo" in said.getvalue())
+        check(kept and gone,
+              f"`write` keeps elo_after_curves when no curve value moves: "
+              f"{kept!s:<5} drops it and asks for `curves.py elo` when k "
+              f"moves: {gone}")
     finally:
         for nm in names:
             BUCKETS.pop(nm, None)
@@ -1372,8 +1410,9 @@ def elo_after_curves(rows, names=None, k=None, folds=4):
 
     Writes the result to fitted_params.json as elo_after_curves.  A new
     walk can move the prices it measured, and a new cache or new curves
-    the curved prices, so backtest.py, `curves.py build` and `curves.py
-    write` all drop it; the refit chain runs this after them.
+    the curved prices, so backtest.py and `curves.py build` drop it, and
+    `curves.py write` does when it moves a curve value (write_command); the
+    refit chain runs this after them.
     """
     import datetime as dt
     import backtest as B
@@ -1500,9 +1539,9 @@ def elo_after_curves(rows, names=None, k=None, folds=4):
                    "tournament week, halves = the test half's earlier and "
                    "later matches, before and after the curves. Written by "
                    "`tools/curves.py elo` only when its matches and Elos "
-                   "are backtest's; backtest.py, `curves.py build` and "
-                   "`curves.py write` drop it, since each can move what it "
-                   "measured.")
+                   "are backtest's; backtest.py and `curves.py build` drop "
+                   "it, and `curves.py write` when it moves a curve value, "
+                   "since each can move what it measured.")
     path = os.path.join(ROOT, "fitted_params.json")
     with open(path) as fh:
         cur = json.load(fh)
@@ -1513,23 +1552,78 @@ def elo_after_curves(rows, names=None, k=None, folds=4):
     return out
 
 
-def drop_elo_after_curves(why):
+def drop_elo_after_curves(why, path=None):
     """Take elo_after_curves out of fitted_params.json: it measured prices
-    that `why` has just changed.  Called by the `build` and `write`
-    commands, never inside build_cache or write, so a scratch cache or a
-    curve file written elsewhere leaves the shipped numbers alone."""
-    path = os.path.join(ROOT, "fitted_params.json")
+    that `why` has just changed.  Called by the `build` command and by
+    write_command when a curve value moved, never inside build_cache or
+    write, so a scratch cache or a curve file written elsewhere leaves the
+    shipped numbers alone.  `path` (fitted_params.json unless given) is for
+    selftest.  True when there was a block to drop."""
+    path = path or PARAMS
     try:
         with open(path) as fh:
             cur = json.load(fh)
     except (OSError, ValueError):
-        return
+        return False
     if cur.pop("elo_after_curves", None) is None:
-        return
+        return False
     with open(path, "w") as fh:
         json.dump(cur, fh, indent=2)
-    print(f"  dropped elo_after_curves from {path}: {why}.  "
-          f"`python3 tools/curves.py elo` measures it again.")
+    print(f"  dropped elo_after_curves from {path}: {why}, so it would be "
+          f"stale.  `python3 tools/curves.py elo` is needed to measure it "
+          f"again.")
+    return True
+
+
+def _read_json(path):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def curve_values(doc):
+    """Everything in a fitted_curves.json but its note: k, shrink_k, the
+    buckets, every curve's values and row counts, and the match-level list
+    -- what price.py applies and what elo_after_curves measured.  None when
+    there is no file."""
+    if doc is None:
+        return None
+    return {key: v for key, v in doc.items() if key != "_note"}
+
+
+def write_command(rows, names=None, k=None, path=None, params=None):
+    """`curves.py write`: write(), then keep or drop fitted_params.json's
+    elo_after_curves, which measured the curved price.
+
+    A write that moves any curve value (curve_values: k, a bucket, a fitted
+    value or its row count, the set) leaves the block stale, so it is
+    dropped and the command says `curves.py elo` is needed.  A write that
+    leaves every curve value as it was -- the documented "edit the _note
+    template, then run curves.py write", which changes only the note --
+    keeps the block byte for byte: until 2026-12-12 every write dropped it,
+    and the docs pass had to put it back by hand.  `path` and `params` (the
+    shipped files unless given) are for selftest.  True when the curves
+    changed.
+    """
+    path = path or OUT
+    params = params or PARAMS
+    before = curve_values(_read_json(path))
+    write(rows, names, k=k, path=path)
+    if before is not None and curve_values(_read_json(path)) == before:
+        has = "elo_after_curves" in (_read_json(params) or {})
+        print("  every curve value is as it was (only the note can have "
+              "changed), so "
+              + (f"elo_after_curves in {params} still measures these "
+                 f"curves: kept" if has else
+                 f"there is no elo_after_curves in {params} to keep"))
+        return False
+    if not drop_elo_after_curves("the curves it applied were rewritten",
+                                 path=params):
+        print(f"  the curves changed and {params} has no elo_after_curves: "
+              f"`python3 tools/curves.py elo` is needed to measure it")
+    return True
 
 
 def main():
@@ -1566,8 +1660,7 @@ def main():
             if a.startswith("--k="):
                 k = float(a[4:])
         names = [a for a in args if not a.startswith("-")] or None
-        write(load_cache(), names, k=k)
-        drop_elo_after_curves("the curves it applied were rewritten")
+        write_command(load_cache(), names, k=k)
         return 0
     if cmd == "antisym":
         rows = load_cache()

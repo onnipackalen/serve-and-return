@@ -791,7 +791,9 @@ def _confidence(r, detail, a_id, b_id, asof, tournament, rnd=None):
     # price), stored per band in confidence_model.json "measured" and
     # refreshed by confidence.py fit on every chain; the page leads with it.
     # The deficit against Pinnacle closing (C.MEASURED_DEFICIT) is the
-    # out-of-sample check, and it sorts by band too (see confidence.py)
+    # out-of-sample check.  It sets LOW well apart, but since the 2026-12-12
+    # refit GOOD and FAIR tie on it, so only the surprise sorts all three
+    # (see confidence.py)
     realised = None
     try:
         with open(C.MODEL) as fh:

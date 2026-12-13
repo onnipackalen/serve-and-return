@@ -649,7 +649,8 @@ function priceHTML(r) {
         <div class="v">${fmt.sg(c.deficit)}</div>
         <div class="s">this band's measured deficit against Pinnacle closing, on the
           odds-joined matches. It is the independent check on the band rather than what
-          the band was fitted to, and it sorts the same way</div></div>
+          the band was fitted to. LOW comes out clearly worse on it, but GOOD and FAIR come
+          out level, so the step between those two rests on the band's own measurement above</div></div>
       ${(r.news || []).length ? `<div class="r"><div class="k">news on file</div>
         <div class="v mark">severity ${Math.max(...r.news.map(n => n.severity))}</div>
         <div class="s">reported beside the band, not inside it: the band was measured before this input existed</div></div>` : ''}

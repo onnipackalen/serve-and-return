@@ -4473,7 +4473,10 @@ surface Elo margin +0.00244 before the curves, +0.00648 after.
   `fitted_params.json` every time it runs. The docs pass ran it to refresh
   the note's template (the curves and `data/player_traits.json` came back
   byte-identical) and put the block back unchanged; after a write that
-  changes the curves, run `python3 tools/curves.py elo`.
+  changes the curves, run `python3 tools/curves.py elo`. **Resolved later
+  the same night** (the late polish, below): a write that leaves every curve
+  value as it was keeps the block byte for byte, and one that moves a value
+  drops it and says `curves.py elo` is needed.
 
 **A correction to 2026-09-10** (review #127). "Item 7: where the missing
 stats went" says the Roland Garros 2026 stats are genuinely absent at the
@@ -4502,10 +4505,11 @@ snapshot) and the explainer refreshed, but the site's browser check has
 not run (Next steps 0). Found on the way and added to Known problems: the
 page's band panel still says the closing-line check sorts the bands, which
 stopped being true when GOOD and FAIR tied (fixing it means rebuilding the
-site, so it is left for the review); three figures that came from an
-earlier cache of the night; and what the explainer's next refresh should
-look at. Small doc fixes in the same commit: the README's after-curves
-sentence names its 22,989 matches, the 2026-09-16 band paragraph in
+site, so it is left for the review; resolved in the late polish, below);
+three figures that came from an earlier cache of the night (one of them, k
+1.25 against k 1, re-run in the late polish); and what the explainer's next
+refresh should look at. Small doc fixes in the same commit: the README's
+after-curves sentence names its 22,989 matches, the 2026-09-16 band paragraph in
 `measurements.md` says the check no longer separates GOOD from FAIR, its
 in-event weight paragraph no longer says "interior … not re-run" (the
 event-shift branch re-ran it: w 3 and 4 win the test half, 2 stays by the
@@ -4513,3 +4517,39 @@ train half), and the `resid_prior` range and `player_traits.json` count
 are 2026-12-12's. The explainer (version 1797130724-b46c) now gives the
 best-of-five scale's gain on both halves of the walk, an 8 MB snapshot,
 and dates its +0.056 age spread.
+
+**The late polish (22:00–22:30 EST).** Three small items the final check
+left open, all text or tooling. (1) **The band panel's claim.** The page
+said the closing-line check "sorts the same way", `app.py` that it "sorts by
+band too", and `confidence.py` that "the band below sorts it" (and, beside
+`BANDS`, that the three are monotone "on the closing line"). Since the
+2026-12-12 refit that holds for LOW only: GOOD and FAIR tie at 0.0170 (FAIR
+minus GOOD +0.00002, se 0.0049), while the band's own surprise still sorts
+all three on both halves. The panel now says LOW comes out clearly worse on
+the check but GOOD and FAIR level, so the step between those two rests on
+the band's own measurement; the comments say the same. Text only: the page
+computes nothing of its own, and no API answer moved. (2) **k 1.25 against
+k 1, re-measured on the final cache.** The notes quoted −0.00015 at t −1.1
+from acc-qc's cache. On the final `tools/residuals.json` (28,861 matches,
+the shipped six, `antisym`'s own out-of-sample prices paired on the same
+23,089 test matches): **−0.00014 at t −1.1** (week t −1.0; halves −0.00019
+at t −1.0 / −0.00009 at t −0.5; folds −0.00009 / −0.00028 / +0.00007 /
+−0.00025), and k 1.5 +0.00011 (t +0.4). k stays 1; `curves_note` and the
+`_note` template quote the new figure
+(`cache/overnight-20261212/kcheck_final.py`, its output in
+`kcheck-final.txt` beside it). (3) **`curves.py write`
+and `elo_after_curves`.** `write` now keeps the block when every curve value
+is as it was — k, shrink_k, the buckets, every curve's values and row counts,
+the match-level list; only the note may differ — and drops it, saying
+`python3 tools/curves.py elo` is needed, when one moves (`write_command`).
+The curves selftest checks both ways on a stand-in file, and fails when
+either half is broken (both mutations tried). Run on the shipped files:
+`fitted_curves.json` differs from the docs commit in `_note` only,
+`fitted_params.json` in `curves_note` only (`elo_after_curves` kept, equal
+to the committed block), and `data/player_traits.json` is byte-identical.
+`tennis.py gates`: ALL GATES PASS, nine of nine, 61 s. The site was rebuilt
+from the polish (136 questions, 0 errors; app.js, model.json and the
+snapshot change) and all 136 golden hashes are as before; the hashes and
+`sitecheck.js` were regenerated and `sitecheck_selftest.py` passes. The
+site's one commit was amended in place, so the night still has one; its
+browser check has still not run (Next steps 0).

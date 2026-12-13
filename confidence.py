@@ -52,7 +52,10 @@ def features(min_pts, matches_28d_min, comeback):
     loss cannot be the target (rule 16: a coin flip scores badly for
     everyone) and the market deficit cannot be, because it is a difference
     between two models and the band describes one of them.  The deficit is
-    kept as the out-of-sample CHECK instead, and the band below sorts it.
+    kept as the out-of-sample CHECK instead.  The band below sorted it when
+    it was derived; since the 2026-12-12 refit it only sets LOW apart, GOOD
+    and FAIR tying on it (MEASURED_DEFICIT), so the surprise is the one
+    measure that sorts all three.
 
     What survived, measured on the test half and not the half it was fitted
     on:
@@ -141,14 +144,17 @@ def score(f):
 # THREE levels, not four.  The fourth claimed a resolution the data does not
 # support: on the test half the old top two bands sat within 0.004 nats of
 # each other and in the wrong order.  These three are monotone on BOTH
-# halves of the residual cache and, independently, on the closing line.
+# halves of the residual cache.  On the closing line they were monotone too
+# until the 2026-12-12 refit; since then LOW sits well apart there and GOOD
+# and FAIR tie (MEASURED_DEFICIT below).
 BANDS = [(0, 0, "GOOD"), (1, 2, "FAIR"), (3, 99, "LOW")]
 
 # The model's log-loss deficit against Pinnacle closing, by band, measured
 # out of sample on odds-joined matches (tools/odds/disagree.py build, then
 # `bands`; 4,966 matches, 2024-2026, re-measured 2026-09-16 with the band
-# below).  This is the CHECK on the band, not its target, and it sorts:
-# +0.0132 / +0.0201 / +0.0314.  The band it replaced did not -- its best
+# below).  This is the CHECK on the band, not its target, and it sorted
+# then: +0.0132 / +0.0201 / +0.0314 (it no longer separates GOOD from FAIR:
+# 2026-12-12, at the end).  The band it replaced did not -- its best
 # level carried +0.0232, worse than its middle two -- because the
 # best-measured matches are also the ones the market prices hardest, so a
 # deficit cannot separate "the model is bad here" from "the market is

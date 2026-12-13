@@ -126,8 +126,9 @@ for y in 2025 2024; do
   fi
 done
 # the shipped price, curves applied out of sample, against backtest's two
-# Elos: adds elo_after_curves to fitted_params.json (backtest, curves
-# build and curves write drop it).  Nothing reads it, so it runs last: if
+# Elos: adds elo_after_curves to fitted_params.json (backtest and curves
+# build drop it, curves write when it moves a curve value).  No step reads
+# it (the app's model tab does), so it runs last: if
 # it refuses (not backtest's matches or Elos), every refitted file is
 # already written, though the chain still ends FAILED on it
 step "curves elo"     python3 tools/curves.py elo
