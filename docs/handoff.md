@@ -2501,7 +2501,9 @@ number. Most valuable first.
    pushed: serve-and-return from f3a65ae (`git log f3a65ae..main`, one
    squash commit per group, each naming its findings) and the site from
    db520a1 to 9766449 (built from eafe6c9, checked in the browser 136 of 136
-   before the push). To review the night after the fact, read (a) the state
+   before the push, and on the public URL after it: GitHub Pages built
+   9766449 at 17:15 UTC, and all 136 answers matched the local hashes in
+   115 s). To review the night after the fact, read (a) the state
    paragraph at the top and the status table at the end of
    `docs/review-20261211.md`; (b) `cache/overnight-20261212/measure-final.md`,
    every number with its log; (c) the changes that move prices most: the
