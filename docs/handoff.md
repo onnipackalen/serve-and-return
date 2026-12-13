@@ -79,12 +79,12 @@ re-measured on the cache of the time (6dd6f4d: −0.00014 at t −1.1; after
 (eafe6c9) corrected notes and passages that still quoted the numbers before
 it. The static site is rebuilt
 from this branch on a branch of the same name in `../Tennis-site`, also local:
-one commit on origin/main, dfbc797, built on 2026-12-13 from eafe6c9, after
+one commit on origin/main, 9766449, built on 2026-12-13 from eafe6c9, after
 #115 (136 golden questions, 0 errors; 82 of the 136 golden hashes differ from
 the pre-#115 build's — every price and player page, 4 Wimbledon simulations,
 3 player lists, meta and variables — and `cache/overnight-20261212/sitecheck.js`
-carries the new ones). **Its browser check has not run yet** (the commit
-message says "Browser check: pending"; Next steps 0). The explainer was
+carries the new ones). Its browser check passed on 2026-12-13: 136 of 136
+answers match the local app (113 s). The explainer was
 refreshed after #115 on 2026-12-13 and quotes 0.60741; what it still leaves
 stale is in Known problems. Known problems and Next steps list every item
 left open. **Start at Next steps item 0.**
@@ -2360,19 +2360,18 @@ list, with a status per finding, is the table at the end of
 - **The site must be built from 65a6701 or later** (`tools/build_site.py`):
   an older build carries the old fits, the old in-event step and, before
   65a6701, the old grass contrast. The site branch `overnight-20261212` in
-  `../Tennis-site` is one commit on origin/main, dfbc797, built on 2026-12-13
+  `../Tennis-site` is one commit on origin/main, 9766449, built on 2026-12-13
   from eafe6c9 (136 questions, 0 errors; every embedded code and fitted file
   equals this branch's). Against the pre-#115 build (6ad78e8, browser-checked
   136 of 136 on 2026-12-12) 82 of the 136 golden hashes changed: all 53
   prices, all 20 player pages, 4 of 26 simulations (Wimbledon), 3 of 5 player
   lists (two players lose "Grass" from their surfaces), meta and variables;
-  with the curves off only grass prices moved. **Its browser check is
-  pending** (Next steps 0): the regenerated `cache/overnight-20261212/sitecheck.js`
-  should read 136 of 136 (the 6ad78e8 snippet, kept as `sitecheck-6ad78e8.js`,
-  would miss 82); `sitecheck_selftest.py` passes against the new build. The
-  snippet's header note names dfbc797: amending the site commit again (to
-  record the check) changes its id and leaves that note stale, not its hash
-  list. The public site still serves the 2026-12-10 build (114 questions),
+  with the curves off only grass prices moved. Its browser check passed on
+  2026-12-13 with the regenerated `cache/overnight-20261212/sitecheck.js`:
+  136 of 136 in 113 s (the 6ad78e8 snippet, kept as `sitecheck-6ad78e8.js`,
+  would miss 82). The snippet's header note names dfbc797, the same tree
+  before its message was amended to record the check (now 9766449); the hash
+  list is unaffected. The public site still serves the 2026-12-10 build (114 questions),
   which the explainer's §18 no longer describes.
 - **Two of the night's figures come from an earlier cache**: the in-event
   weight sweep (`tools/_pathsweep/event_w.json`: w 3 and 4 beat 2 on the
@@ -2511,11 +2510,9 @@ number. Most valuable first.
    last of them #115 and its refit, a293532 and 65a6701, then the docs pass
    87fc9c9 and the final check eafe6c9) and
    `overnight-20261212` in `../Tennis-site` (the static site: one commit on
-   origin/main, dfbc797, built on 2026-12-13 from eafe6c9, after #115; its
-   golden hashes and the snippet are regenerated). **Its browser check has
-   not run yet**: before the push, run it as below and expect 136 of 136,
-   then let the site commit's message say so (it reads "Browser check:
-   pending"). Look first at (a) the state paragraph at the top
+   origin/main, 9766449, built on 2026-12-13 from eafe6c9, after #115; its
+   golden hashes and the snippet are regenerated, and its browser check
+   passed, 136 of 136, as the commit message records). Look first at (a) the state paragraph at the top
    and the status table at the end of `docs/review-20261211.md`; (b) the measurement record,
    `cache/overnight-20261212/measure-final.md`, which has every number above
    with its log (its "#115 adopted" section first); (c) the changes that
@@ -2534,9 +2531,8 @@ number. Most valuable first.
    hashes and snippet regenerated from that commit (all 136 hashes as before).
    The site's browser check of 6ad78e8, the build before #115, ran on
    2026-12-12 and passed (136 of 136 in 123 s, the page served from
-   127.0.0.1); the rebuilds after #115 (f1cc081 from 87fc9c9, then dfbc797
-   from eafe6c9, whose 136 answers are identical to f1cc081's) have not been
-   checked in a browser. To repeat it after any rebuild: serve
+   127.0.0.1); the rebuild after #115 (9766449, from eafe6c9) passed it on
+   2026-12-13, 136 of 136 in 113 s. To repeat it after any rebuild: serve
    `../Tennis-site` on 127.0.0.1 (a temporary `site` entry in the tracked
    `.claude/launch.json`, `python3 -m http.server 8766`, restored after;
    `crypto.subtle` needs localhost, and the page fetches Pyodide 0.27.7
@@ -2550,8 +2546,7 @@ number. Most valuable first.
    hashes and the snippet (`golden_hashes.py`, `make_sitecheck.py` beside
    it; `sitecheck_selftest.py` re-checks the JS hashing against Python).
    The site commit's message names the commit it was built from (eafe6c9;
-   a rebuild names its own) and says "Browser check: pending" until the
-   check passes. Then merge both into
+   a rebuild names its own) and records the check. Then merge both into
    their mains and push both; nothing
    was pushed overnight. After the push the same hashes (the regenerated
    ones) check the public URL; the 2026-12-10 hashes are obsolete (all 69
