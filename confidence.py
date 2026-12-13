@@ -100,6 +100,11 @@ def features(min_pts, matches_28d_min, comeback):
     to 2026-12-07), so a live price counts what the cache counts, and the
     refit chain's `fit` shipped the every-level band: GOOD / FAIR / LOW
     -0.0017 / +0.0045 / +0.0490 on 5,744 / 8,360 / 327 matches.
+
+    2026-12-12, after the final review: features.qc_days counts Challenger
+    quarter-finals, which its "Q" prefix test had dropped, so 150 of those
+    later-half matches move from FAIR to GOOD, and the refit's `fit` ships
+    -0.0012 / +0.0042 / +0.0490 on 5,894 / 8,210 / 327 (LOW unchanged).
     """
     return {
         # not fitted: below the harness's floor there is no measurement
@@ -170,7 +175,14 @@ BANDS = [(0, 0, "GOOD"), (1, 2, "FAIR"), (3, 99, "LOW")]
 # 2026-12-07 -- so the refit chain's new dict is copied in, measured on the
 # every-level counts a live price now sorts on: GOOD 0.0130 -> 0.0167, FAIR
 # 0.0201 -> 0.0173, LOW 0.0307 -> 0.0593 (1,944 / 2,914 / 118 matches).
-MEASURED_DEFICIT = {"GOOD": 0.0167, "FAIR": 0.0173, "LOW": 0.0593}
+# 2026-12-12, after the final review (Challenger quarter-finals counted in
+# matches_28d and comeback; a "Q" prefix test had dropped them): GOOD 0.0167
+# -> 0.0170, FAIR 0.0173 -> 0.0170, LOW 0.0593 unchanged (1,997 / 2,861 / 118
+# matches: 53 moved from FAIR to GOOD).  GOOD and FAIR now tie on the closing
+# line, +0.01703 / +0.01705 (FAIR minus GOOD +0.00002, se 0.0049; it was
+# +0.00056, se 0.0049, so they never separated beyond noise); LOW still sits
+# well apart, and the band's own surprise still sorts.
+MEASURED_DEFICIT = {"GOOD": 0.0170, "FAIR": 0.0170, "LOW": 0.0593}
 
 
 def band(f):
