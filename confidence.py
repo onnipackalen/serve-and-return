@@ -188,7 +188,14 @@ BANDS = [(0, 0, "GOOD"), (1, 2, "FAIR"), (3, 99, "LOW")]
 # line, +0.01703 / +0.01705 (FAIR minus GOOD +0.00002, se 0.0049; it was
 # +0.00056, se 0.0049, so they never separated beyond noise); LOW still sits
 # well apart, and the band's own surprise still sorts.
-MEASURED_DEFICIT = {"GOOD": 0.0170, "FAIR": 0.0170, "LOW": 0.0593}
+# 2026-12-12, late (#115: the grass contrast taken against hard and carpet
+# only, so grass prices move; no match changes band): GOOD 0.0170 -> 0.0172,
+# FAIR 0.0170 -> 0.0164, LOW 0.0593 -> 0.0594, on the same 1,997 / 2,861 /
+# 118 matches.  To five decimals +0.01722 / +0.01640 / +0.05943: FAIR now
+# sits 0.00082 below GOOD (se 0.0049), still inside the noise, so the
+# closing line still does not separate GOOD from FAIR; LOW stays well apart,
+# and the surprise still sorts on both halves of the cache.
+MEASURED_DEFICIT = {"GOOD": 0.0172, "FAIR": 0.0164, "LOW": 0.0594}
 
 
 def band(f):
