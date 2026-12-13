@@ -23,8 +23,8 @@ reproduce the published DR, the two independently-solved sides agree.
 """
 import csv, datetime as dt, hashlib, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build import (COLUMNS, CUT, is_minted, level_of, main, minutes_of,
-                   observed_iocs, page_rows)
+from build import (COLUMNS, CUT, QUAL_ROUNDS, is_minted, level_of, main,
+                   minutes_of, observed_iocs, page_rows)
 from recon import solve, best, games
 from load import MANUAL, MANUAL_QC, incomplete
 
@@ -659,8 +659,9 @@ def main_emit_qc(keep=True):
         print(f"  ! minted, but the archive's player file has: {w}")
     by = {}
     for r in rows:
+        # QUAL_ROUNDS, not a "Q" prefix: a Challenger QF is main draw
         kind = ("C" if r["tourney_level"] == "C" else "T") + \
-            ("Q" if r["round"].startswith("Q") else "")
+            ("Q" if r["round"] in QUAL_ROUNDS else "")
         e = by.setdefault(r["tourney_date"][:6], {})
         c = e.setdefault(kind, [0, 0])
         c[0] += 1
