@@ -64,16 +64,24 @@ PRIOR_WEIGHT = float(os.environ.get("TENNIS_PRIOR_WEIGHT") or _FP.get("prior_wei
 # toward who they were rather than toward the middle of the tour).
 # Measured 2026-09-14 with tools/knobsweep.py run prior_mode own.
 PRIOR_MODE = os.environ.get("TENNIS_PRIOR_MODE") or _FP.get("prior_mode", "tour")
-# PRIOR_MODE "age": how much of the OWN prior survives at the young and old
-# ends of a career, the rest going to the tour average.  The ramp between
-# them is ratings.age_multiplier, which is PINNED TO 1.0 THROUGH THE PRIME,
-# so this knob only ever damps the ends: (1, 1) is exactly "own" -- verified
-# to 0.0, and the baseline the sweep runs first (rule 31) -- while (0, 0)
-# is the tour average at both ends and still the own prior at 28.
+# PRIOR_MODE "age": how much of the OWN prior's deviation from the tour
+# average survives at the young and old ends of a career, the rest going to
+# the tour average.  The ramp between them is ratings.age_multiplier, PINNED
+# TO 1.0 AT THE PRIME (28), so this knob only moves the ends -- and not only
+# to damp them: the shipped (2, 0) DOUBLES a young player's deviation at 22
+# and under (review #85).  With PRIOR_EVIDENCE 150 the young weight is
+# 2*d/(d + 150), d the long window's service points: about 1.9 at 3,000
+# points, at most 1 below 150.  (1, 1) is exactly "own" only with
+# PRIOR_EVIDENCE 0, because the evidence shrink applies under "age" alone
+# (review #87); that pair was verified to 0.0 and is the baseline the sweep
+# runs first (rule 31).  (0, 0) is the tour average at both ends and still
+# the own prior at 28.
 PRIOR_AGE = tuple(float(x) for x in
                   (os.environ.get("TENNIS_PRIOR_AGE")
                    or _FP.get("prior_age", "1,1")).split(","))
-# PRIOR_EVIDENCE (2026-11-15): the long-window rating the own/age prior is
+# PRIOR_EVIDENCE (2026-11-15), applied under PRIOR_MODE "age" only (_priors
+# returns the "own" prior before it; review #87): the long-window rating the
+# own/age prior is
 # built from is fitted with CONTRAST_PW = 20 pseudo-points -- "near-unshrunk",
 # chosen for the surface contrast -- so a player with a handful of old matches
 # carries an almost raw deviation into the prior, the age ramp doubles it at
@@ -179,7 +187,10 @@ def derive_form_sd(matches, serve, ret, asof, half_life=HALF_LIFE,
     them.  Expected rate for a match is serve[p] - ret[opp] + (1 - tour_avg).
 
     Residuals are then centred per player, which removes any constant error
-    in that player's rating and leaves genuine match-to-match movement.
+    in that player's rating -- but only the mean: a player whose level
+    trended over the window counts the trend as volatility (review #69:
+    Sinner 0.0537 against 0.0354 detrended).  Detrending was measured as a
+    null, -0.00001 at t 0.27, so it is not done.
 
     If ability were fixed, Var(residual) would be exactly binomial,
     p(1-p)/n.  Anything above that is real.
@@ -337,8 +348,11 @@ def _priors(lo_s, lo_r, asof_day, lo_d=None):
     layoff is pulled toward who they were instead of toward the middle of
     the tour; worth -0.00091 at a paired t of +2.92.
 
-    "age": the same, blended back toward the tour average at the ends of a
-    career.  The own prior made the age curve LARGER (youngest minus oldest
+    "age": the same, with the deviation from the tour average re-weighted at
+    the ends of a career by PRIOR_AGE -- the shipped (2, 0) doubles it at 22
+    and under and takes it to the tour average at 34 and over -- and shrunk
+    by its own evidence, d / (d + PRIOR_EVIDENCE).  The own prior made the
+    age curve LARGER (youngest minus oldest
     +0.075 -> +0.085), and the mechanism is plain: the 12-year window holds
     a declining player's peak, so the prior over-states them, and it holds a
     rising player's junior years, so it under-states them.  The prior only
@@ -350,8 +364,9 @@ def _priors(lo_s, lo_r, asof_day, lo_d=None):
 
     A player with no birthday keeps the own prior, the same fallback the
     age-dependent half-life makes.  PRIOR_AGE (1, 1) reproduces "own" to
-    0.0; the ramp is pinned at the prime, so no setting turns this into
-    "tour" for everyone.
+    0.0 only with PRIOR_EVIDENCE 0: the evidence shrink below applies under
+    "age" alone (review #87).  The ramp is pinned at the prime, so no
+    PRIOR_AGE turns this into "tour" for everyone.
     """
     if PRIOR_MODE == "tour":
         return None
@@ -448,8 +463,14 @@ def derive(recs, asof_day, supp=(), half_life=None, prior_weight=None,
     # paired t of +12.32 (tools/twostage.py --walk), because a returner can
     # be differentially good against second serves and a single additive
     # adjustment cannot express that.  SAME RECORDS as the main fit -- the
-    # supplement included -- same half-life, same prior; only the numerator
-    # and denominator of each stage differ.  price.serve_probs composes
+    # supplement included -- and the same half-life, but NOT the same prior:
+    # the stage fits below get no priors=, so under "own"/"age" they shrink
+    # toward the tour average while the main fit shrinks toward the player
+    # (review #67), and prior_weight acts on smaller denominators.  Every
+    # "three-stage costs" figure since 2026-09-14 is confounded by that; a
+    # reviewer's run fed the stages the same prior and found them neutral
+    # (-0.00037, t -1.6, 2023-26).  Only the numerator and denominator of
+    # each stage are meant to differ.  price.serve_probs composes
     # `stages + (single-number matchup - single-number base)`, and that
     # isolates the decomposition only if both fits saw the same matches:
     # fitted on the main tour alone, every player rated from Challenger
@@ -607,7 +628,12 @@ def build(asof_day, years=None, half_life=None, prior_weight=None,
             os.remove(tmp)
         raise
     if verbose:
-        print("\npopulation spread of REAL surface effects (tau)")
+        # An upper bound (review #51): var() takes the noise floor as
+        # binomial, p(1-p)/n, and match- and event-level overdispersion
+        # (about 1.5-2x binomial) is left in tau.  The estimator is right on
+        # binomial data; prices barely move, so it is relabelled, not refit.
+        print("\npopulation spread of surface effects (tau; an upper bound, "
+              "net of a binomial noise floor only)")
         for k, e in sorted(data["tau"].items()):
             print(f"  {k:<8} serve tau {e['serve']['tau']:.4f} "
                   f"(mean {e['serve']['mu']:+.4f})   "

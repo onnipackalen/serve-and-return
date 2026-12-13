@@ -1157,8 +1157,11 @@ def serve_probs(book, a_id, b_id, surface=None, stages=None, ev=None,
       4. three stages   the level comes from the recombined stage fits;
                         everything above is kept as a delta on top of it.
                         OFF since 2026-09-11: worth -0.00195 alone, it
-                        costs +0.00137 in company (fitted_params
-                        three_stage_serve); `stages` defaults to that flag
+                        costs +0.00552 in company (2026-12-12 path sweep,
+                        t -10.26; fitted_params three_stage_serve) -- but
+                        the stage fits get no own/age prior, so that cost
+                        is confounded (review #67); `stages` defaults to
+                        the flag
 
     `stages` / `carry` default to what fitted_params.json ships, so the
     CLI, the app, the simulator and the harness all read the same switch.

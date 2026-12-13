@@ -132,10 +132,14 @@ def row(feats, m, pid):
 # curve's coldest bucket) and as back from a layoff.  They now count, dated
 # d-28..d-1 for an event starting on day d -- so the event's OWN qualifying,
 # which the archive dates as the event (d), counts in neither path.  Paired
-# on 22,994 identical matches, the six curves refitted on rolling folds:
-# -0.00095 nats against the main-tour count (t 4.1, event-week clustered
-# 4.1; halves -0.00109 / -0.00080 at t 3.3 / 2.5; 4 folds of 4; -0.00210 on
-# matches with a Q or LL entrant).  Counting the event's own qualifying as
+# on 23,085 identical matches of the 2026-12-12 cache (the restored data,
+# Challenger quarter-finals counted), each side's six curves refitted on
+# rolling folds: -0.00092 nats against the main-tour count (t 3.95,
+# event-week clustered 3.92; halves -0.00107 / -0.00077 at t 3.27 / 2.32;
+# -0.00202 on matches with a Q or LL entrant, t 3.23).  First measured on
+# 22,994 matches before the data restore, with the quarter-finals dropped:
+# -0.00095 (t 4.1; halves t 3.3 / 2.5; -0.00210 with a Q or LL entrant;
+# 4 folds of 4).  Counting the event's own qualifying as
 # well (d-28..d) adds only -0.00020, t 1.8, first half alone (rule 32), and
 # a live price made before the start cannot see it.
 #
@@ -149,7 +153,8 @@ def row(feats, m, pid):
 # test was a "Q" prefix, which also took every Challenger QUARTER-FINAL out
 # (10,449 of the 83,762 Challenger main-draw rows since 2011; 6,886 of the
 # 66,832 build() player-rows on the 2015+ match log read a different
-# matches_28d), and the numbers above were measured with that.
+# matches_28d); the first measurement above was made with that, the
+# restated one without it.
 #
 # These matches join nothing else -- not the run at this event, not
 # form_spw, not the injury marks -- and build() and live_workload read them

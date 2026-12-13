@@ -44,7 +44,7 @@ python3 tennis.py price Sinner Alcaraz --surface Clay --best-of 5   # flags too
 python3 tennis.py find murray             # who matches this name?
 python3 tennis.py weights Ruud            # why the model rates him as it does
 python3 tennis.py vars                    # every input it accepts
-python3 tennis.py gates                   # six gates; prove nothing is broken
+python3 tennis.py gates                   # nine gates; prove nothing is broken
 ```
 
 **Names are forgiving.** Surname, full name, `C Alcaraz`, `Alcaraz, Carlos`,
@@ -232,7 +232,7 @@ matches, 91.1% passing the arithmetic identities, tour average serve 0.6320,
 VERIFY PASS — about 15 minutes in all. Then `sh tools/refit_chain.sh`, which
 rebuilds every artefact in the order they depend on each other — weights,
 the backtest, the path sweep, the residual cache and curves, the confidence
-bands, both market seasons, the six gates — and took about 25 minutes
+bands, both market seasons, the six gates (nine since 2026-12-12) — and took about 25 minutes
 uncontended (22:52 to 23:18 by the chain log's file times; the script's
 header now says about 25 minutes uncontended and ~1.5 hours contended, which is what it cost on 2026-09-12 with other
 walks sharing the machine, when the path sweep alone took 3,711 s against
@@ -240,9 +240,10 @@ walks sharing the machine, when the path sweep alone took 3,711 s against
 
 The whole chain was run again on 2026-09-15, on the same archive, when the
 rating layer's prior became age-dependent — no new data, every artefact
-re-measured under the new prior, all six gates passing again. **Every current
-number below is from that chain**; an older measurement quoted beside one
-carries its date, cadence or prior.
+re-measured under the new prior, all six gates passing again. The numbers
+below carry their dates; the current ones are 2026-12-12's (the next
+section), and an older measurement quoted beside one carries its date,
+cadence or prior.
 
 Sackmann's repos are deleted and the mirror is frozen at 2026-05-25, so new
 results come from **tennisabstract.com** via `tools/ta/`. That source publishes
@@ -258,6 +259,46 @@ First run for a given date derives the ratings (~4s) and caches them; after
 that a price is instant.
 
 ## What actually drives the number
+
+**2026-12-12:** the second review's fixes and the qualifying/Challenger
+supplement restored (`data/manual_qual_chall.csv`, 4,176 rows through
+2026-12-07; tour qualifying dated at its event's start − 1), on branch
+`overnight-20261212`, not pushed and not merged: **test log loss 0.60787** on
+22,484 test matches (43,553 scorable, 21,069 training; not comparable to
+0.60905, the set moved). Paired on 28,736 identical matches against what
+shipped (f3a65ae), tonight minus shipped:
+
+| matches | before the curves | after the curves |
+|---|---|---|
+| all | **−0.00163** (t 6.79, week 6.90) | **−0.00175** (t 5.46, week 5.41; n 22,989) |
+| first / second half | −0.00201 (t 4.80) / −0.00125 (t 5.34) | −0.00173 (t 3.59) / −0.00177 (t 4.18) |
+| a qualifier or lucky loser in it | −0.00349 (t 5.38; n 6,618) | −0.00357 (t 4.19; halves t 2.59 / 3.37) |
+| 2026, second half (889) | −0.00029 (t 0.26) | −0.00065 (t 0.42) |
+| best of five | −0.00352 (t 4.21; n 5,637) | −0.00151 (t 1.78; halves t 0.21 / 2.50) |
+
+| baseline, same 22,484 matches | K | log loss | margin before the curves | after the curves |
+|---|---|---|---|---|
+| Elo on the results the ratings see | 20 | 0.61779 | **+0.00992**, t 7.71 (week 7.34) | +0.01434, t 10.67 |
+| that Elo blended with a surface Elo | 350/(n+5)^0.5, w 0.4 | 0.61133 | **+0.00346**, t 2.93 (week 2.85) | +0.00788, t 6.42 |
+| Elo on main-tour results only | 16 | 0.62762 | +0.01975, t 12.79 | +0.02417, t 15.10 |
+
+The surface-blended Elo is the fair baseline (review #18), and the margin over
+it holds on both halves (before the curves +0.00335 at t 1.94 and +0.00357 at
+t 2.21, after them +0.00764 at t 4.24 and +0.00812 at t 4.88) and on the
+training half (+0.00259, t 2.17). What moved the number: the in-event update
+became a posterior step (the ladder rung −0.00151 at t 5.65; switching it off
+costs +0.00148 at t −5.58), best of five got its own `form_scale` (0.50, per
+match), the tour form sd is derived at each refit (0.0536), an unrated Davis
+Cup player prices 0.035 below the tour average, and the workload counts tour
+qualifying and Challenger main draws dated d−28..d−1 (−0.00092 after the
+curves, t 3.95; halves t 3.27 / 2.32). Calibration measured 1.018, off
+(+0.00011 at t −2.46). **Six curves, −0.00441** (no curves 0.60707 → 0.60266,
+4 folds of 4). Path sweep: three-stage on +0.00552 (t −10.26; confounded,
+review #67), carry-over off +0.01672, no surface split +0.00346. Band surprise
+−0.0012 / +0.0042 / +0.0490 on 14,431; deficit to the closing line 0.0170 /
+0.0170 / 0.0593 (GOOD and FAIR tie). Market gap 2025 +0.01641 (2,393), 2024
++0.01891 (2,516). No fitted constant moved; nine gates pass. The record, with
+every log: `cache/overnight-20261212/measure-final.md`.
 
 **2026-12-10:** the same data (through 2026-11-24), after a review's fixes:
 **test log loss 0.60905** on 22,390 test matches (43,362 scorable, 20,972
@@ -364,18 +405,19 @@ to +0.056 costing +0.00091. What would have been false is "the price moved".
 
 Live: **surface**, **best-of**, **as-of date**, per-player **form volatility**,
 per-player **surface weights**, **air density** (temperature + elevation +
-humidity, with indoor venues zeroed), **entry type** when it is known, and
-the eight residual **correction curves** below. A calibration slope is fitted
-as well and is **off, by its own test**: it measures 1.009, and applying it
-moves the test loss from 0.60885 to 0.60891 (+0.00007 at t = −3.09). The
+humidity, with indoor venues zeroed), **entry type** when it is known, the
+**round** at a running event (the in-event update), and the six residual
+**correction curves** below. A calibration slope is fitted as well and is
+**off, by its own test**: on 2026-12-12 it measures 1.018, and applying it
+moves the test loss from 0.60787 to 0.60798 (+0.00011 at t = −2.46). The
 per-player form volatility already absorbs the overconfidence a slope is
 built to fix. The decision has flipped with the cadence, always by the same
 test: off at 91 days (1.012; 0.61720 → 0.61728), on at 21 days, where it
 measured 0.997 and was effectively identity (0.61297 → 0.61295), off again
 at 14 days (1.006; 0.61227 → 0.61230), at 7 with the tour-average prior
 (1.012; 0.61140 → 0.61147), at 7 with the flat player-specific prior (1.007;
-0.61059 → 0.61066) and at 7 with the age-dependent one (1.009; 0.60885 →
-0.60891).
+0.61059 → 0.61066), at 7 with the age-dependent one (1.009; 0.60885 →
+0.60891) and on 2026-12-12 (1.018; 0.60787 → 0.60798).
 
 Air density is symmetric — both players share the conditions — so it barely
 moves the moneyline. It is applied anyway because pricing should match what
@@ -410,12 +452,27 @@ mostly hidden by the curve layer downstream, and this check is taken
 upstream of it. The gap lives where the two disagree. By |model − closing|,
 2025 runs +0.0005 at 0–2% (n 510), +0.0058 at 2–5% (697), +0.0196 at 5–10%
 (686) and +0.0537 at 10%+ (495); 2024 −0.0019 (555), +0.0043 (718), +0.0173
-(742) and +0.0718 (497). The 10%+ bucket — where the whole gap lives — shrank
-again in both seasons, 555 → 495 and 540 → 497 matches: fewer confident
-disagreements each time the rating layer improves. The eight-curve layer
-(−0.0054 walk-forward) is applied downstream of this check, so the live gap
-is roughly +0.013 in 2025. That is the caveat the app prints beside any
-bookmaker odds you type in: a large disagreement is a question, not an edge.
+(742) and +0.0718 (497). The 10%+ bucket — where most of the gap lives,
+though not all of it — shrank again in both seasons, 555 → 495 and 540 → 497
+matches: fewer confident disagreements each time the rating layer improves.
+That concentration is also what any noisy copy of the market would show
+(review #70: a direction-random null loses +0.0164 against the model's
++0.0182 in 2025, and +0.0544 against +0.0518 in its 10%+ bucket), so it says
+where the loss sits, not why; what stands is that recalibration will not
+close it.
+
+**2026-12-12** (the restored supplement and the night's fixes; current
+numbers in `data/market_check.json`): 2025 **+0.01641** on 2,393 matches
+(0.62004 against 0.60363), 2024 **+0.01891** on 2,516 (0.60399 against
+0.58509). By |model − closing|, 2025 +0.0005 (539), +0.0059 (710), +0.0222
+(667), +0.0420 (477); 2024 −0.0007 (576), +0.0006 (731), +0.0209 (749),
++0.0692 (460) — the 10%+ bucket holds about half of the gap in 2025 and two
+thirds in 2024. Left out: 131 of 2,524 joined matches in 2025 and 157 of
+2,673 in 2024 (below 1,500 service points, walkovers). The six-curve layer
+(−0.0044 walk-forward) is applied downstream of this check, so the live gap
+is roughly +0.012 in 2025 — an estimate until the gap is measured after the
+curves. That is the caveat the app prints beside any bookmaker odds you type
+in: a large disagreement is a question, not an edge.
 
 Every price also carries a confidence band (`confidence.py`, written to
 `confidence_model.json`), **re-derived on 2026-09-16** after its market
@@ -428,8 +485,8 @@ measured was not the band a live price computed. The cache now carries the
 service points behind each rating *as of that match* and the model's own
 `form_sd`; the same bug sat one level down in `tools/odds/disagree.py`, whose
 cache had been reading today's service points for matches played two years
-ago. Both are fixed and rebuilt, and the eight curve values are byte-identical
-afterwards.
+ago. Both are fixed and rebuilt, and the eight curve values (eight then)
+were byte-identical afterwards.
 
 **What the band is fitted to, decided before anything was fitted.** Not raw
 log loss: a coin flip scores badly for everyone (rule 16). Not the deficit
@@ -482,8 +539,15 @@ sets, which is a calibration error to fix rather than a caveat to print, so it
 was kept out and tested directly instead: a volatility scale fitted per format
 wants 0.70 for three sets and 0.50 for five, worth −0.00144 on the five-setters
 themselves at t = +2.14 and nothing at all on best-of-three. Measured, real,
-and **not shipped yet** — it reaches into the live pricing path and wants its
-own pass.
+and not shipped then — it reached into the live pricing path and wanted its
+own pass. **It ships since 2026-12-12, per match** (`price.format_scale`: 0.50
+for best of five when both players have their own form sd, else 0.70): before
+the curves it holds on both halves; after them it does not on its own (t
+1.91, halves 1.12 / 1.62), and against what shipped the best-of-five matches
+read −0.00352 before the curves (t 4.21) but −0.00151 after (t 1.78). The
+robust miscalibration turned out to be best of three (review #110): the test
+half wants 0.85–0.90 against the train half's 0.70, and no form of that has
+held yet.
 
 ## Refit cadence and the other constants
 
@@ -705,6 +769,24 @@ with shrinkage and validates them on rolling time folds.
 
 What survived, and what did not:
 
+**Current (2026-12-12): six curves, −0.00441** at k=1, 4 folds of 4 (no
+curves 0.60707 → 0.60266; 57,722 player-rows = 28,861 matches; x2.5 −0.00454,
+k stays 1):
+
+| covariate | alone | cost of dropping | |
+|---|---|---|---|
+| **`matches_28d`** | −0.00085 | **+0.00171** | rust: cold players underperform; every level counted since 2026-12-12 (tour qualifying and Challenger main draw, d−28..d−1) |
+| `age` | −0.00051 | +0.00084 | a decaying rating lags a rising player |
+| `resid_prior` | −0.00034 | +0.00083 | the player's own prior residual |
+| `entry` | −0.00017 | +0.00029 | how the player got into the draw (+0.00097 on 2026-12-10, before a qualifier's own wins reached his main-draw price) |
+| `form_spw` | −0.00019 | +0.00022 | 28-day serve level against their own 365-day |
+| `home` | −0.00007 | +0.00012 | playing in your own country |
+
+`event_gwp` and `event_sets_lost` were dropped on 2026-12-10 (a round-robin
+leak had earned them their place; re-added on the clean cache −0.00000 and
++0.00008). The eight-curve table and the text after it are the 2026-09-15
+record.
+
 What decides adoption is not how a curve scores alone but what the set loses
 without it (`tools/curves.py loo`) — near-substitutes each look positive and
 cancel in company. "Alone" below is a single split on the final residual
@@ -763,9 +845,9 @@ Cobolli +0.116 (n 173), Learner Tien +0.108 (101), Alexander Bublik +0.107
 (370); Hugo Dellien −0.133 (89), Rogerio Dutra Silva −0.121 (60), Facundo
 Bagnis −0.113 (117). Live prices read it from `data/player_traits.json` (384
 players, written by `tools/curves.py write`), and the workload gate asserts
-that live pricing supplies all eight curve inputs.
+that live pricing supplies all six curve inputs (eight until 2026-12-10).
 
-`entry`, the eighth, is how the player got into the draw — main draw, Q, WC,
+`entry`, the eighth then, is how the player got into the draw — main draw, Q, WC,
 LL, PR or SE. Until 2026-09-14 the reconstructed results feed carried no
 entry column (965 rows before the refresh, none with a code); Tennis Abstract does print every
 player's draw prefix — "(Q)", "(WC)", "(LL)", "(Alt)", or a seed number — and
@@ -786,8 +868,9 @@ flat own prior, 2.3 with the tour-average one: a prior built from a player's
 own history shrinks a qualifier toward a thin, low record, and the curve
 corrects it); lucky losers miss it by 0.9 (1.8 before, 2.0 on the
 21-day cache). The cost of dropping the curve doubled with the codes,
-+0.00049 → +0.00105, and at +0.00100 it is now the largest of the eight —
-not because it grew, but because the others shrank. Adding it to the seven of
++0.00049 → +0.00105, and at +0.00100 it was the largest of the eight on
+2026-09-15 — not because it grew, but because the others shrank (on the six
+of 2026-12-12 it costs +0.00029, and `matches_28d` is the largest). Adding it to the seven of
 2026-09-11 was worth −0.00058
 (`tools/curves.py add`, on the 21-day cache), the same forward selection that
 rejected the ranking-shaped candidates below.
@@ -957,12 +1040,14 @@ python3 tennis.py workload Alcaraz
 Matches and minutes already played at the current event (exact, from round
 order) plus days since the previous event (approximate — the archive dates a
 match by when its *tournament* started). Derived from the match log, so there
-is no source to break. **Part of this moves a live price**: matches at the
-current event feed the `event_gwp` and `event_sets_lost` curves and the 28-day
-match count feeds `matches_28d` — three of the eight correction curves above.
-`live_workload` supplies the curve inputs (`resid_prior`, `entry`, `log_rank`
-and `bo5_resid_prior` among them), and the workload gate asserts that live
-pricing supplies all eight. Only minutes and days since the previous event
+is no source to break. **Part of this moves a live price**: the 28-day
+match count feeds `matches_28d`, one of the six correction curves above —
+since 2026-12-12 counting tour qualifying and Challenger main draws as well
+(`features.qc_days`) — and the matches at the current event feed the in-event
+update (the `event_gwp` and `event_sets_lost` curves that read them were
+dropped on 2026-12-10). `live_workload` supplies the curve inputs
+(`resid_prior` and `entry` among them), and the workload gate asserts that
+live pricing supplies all six and agrees with `build()`. Only minutes and days since the previous event
 are not yet fitted: like style and h2h before them, they get a fitted weight
 first, and those two both fitted to zero.
 
@@ -994,7 +1079,7 @@ is controlled — the market overweights it, which is the edge.
 | `tools/curves.py` | the residual curves: `build` (one walk-forward at the shipped cadence — about 8 minutes at 7 days, 413 refits in the chain log of 2026-09-14, against ~2 minutes at 21 days; longer still with `TENNIS_EXTRA=1`, which took ~15 minutes when the walk was ~2; since 2026-09-16 the cache also carries the service points behind each rating at match time and the model's own `form_sd`, which is what the confidence band is fitted on), `add` (forward selection onto the shipped set), `loo`, `reliability` (split-half), `write` |
 | `data/player_traits.json` | per-player `resid_prior` trait (plus `resid_365` and per-surface residuals, measured and not adopted) read by live prices; 384 players, written by `tools/curves.py write` |
 | `tools/agehl.py` | the age half-life grid, paired against a true global baseline |
-| `tools/traitsweep.py` | the `TRAIT_K` / `TRAIT_MIN` grid for `resid_prior`: re-annotates the cached residual rows per cell, refits the eight curves per fold, paired on identical matches |
+| `tools/traitsweep.py` | the `TRAIT_K` / `TRAIT_MIN` grid for `resid_prior`: re-annotates the cached residual rows per cell, refits the shipped curves per fold, paired on identical matches |
 | `tools/odds/m4.py` | the market check: the walk-forward model against Pinnacle closing, devigged proportionally; writes `data/market_check.json` for the app's model page |
 | `tools/odds/disagree.py` | where the model loses to the market, by player and by match. `build` joins odds, walk-forward prices and workload, recording the service points behind each rating **as of that match** (it used to read today's, for a match played two years ago); `bands` re-measures `confidence.MEASURED_DEFICIT`, and the refit chain runs it |
 | `confidence.py` | the confidence band, re-derived 2026-09-16: fitted on surprise, checked against the closing line, three levels. `fit` reads the band's real live inputs from the residual cache and writes `confidence_model.json` |
@@ -1021,15 +1106,16 @@ is controlled — the market overweights it, which is the edge.
    `fitted_params.json`.
 6. **One derivation, one pricing path.** `weights.derive` and
    `price.serve_probs` are the only places a rating is built or a matchup
-   formed; `backtest.py --gate` (the sixth gate) asserts the harness and the
+   formed; `backtest.py --gate` (one of the nine gates) asserts the harness and the
    shipped weights agree. Add a layer there and nowhere else.
 7. **A layer measured alone is not measured.** Switch it on inside the
    shipped path with everything else present (`tools/pathsweep.py`) before
    shipping it.
 
-The full list, 1–34, is in `docs/handoff.md`. Added on 2026-09-11 (27, 28),
+The full list, 1–41, is in `docs/handoff.md`. Added on 2026-09-11 (27, 28),
 2026-09-12 (29, 30), 2026-09-14 (31), 2026-09-15 (32, 33) and 2026-11-11
-(34):
+(34); 35–39 came in November and December, and 40–41 on 2026-12-12 (test
+membership, never a prefix; moving a date moves every cut that reads it):
 
 27. **A candidate pool is not a forward selection.** Leave-one-out over
     overlapping candidates makes every one look harmful; add each alone to

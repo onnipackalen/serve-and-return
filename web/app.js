@@ -1161,7 +1161,7 @@ async function loadAbout() {
           <td class="note">the usual published baseline, which never sees a qualifying or Challenger match</td></tr>` : ''}
       ${market || `<tr><td>against the market</td><td class="num">—</td><td class="note">${STATIC ? 'no closing-line check in this copy' : 'run <code>python3 tools/odds/m4.py 2025</code> to score against Pinnacle closing'}</td></tr>`}
     </table>
-    <div class="flag">The gap to the market is <b>ordering, not calibration</b>: where the model agrees with the market it <i>is</i> the market, and the loss lives in confident disagreement. Read a big disagreement as a question, not an edge.</div>
+    <div class="flag"><b>Recalibration will not close the gap</b> to the market: an optimal rescaling of the model's log-odds closes almost none of it. Most of the loss sits where the two disagree most, as it would for any noisy copy of the market. Read a big disagreement as a question, not an edge.</div>
 
     <h3>every input the model accepts</h3>
     <table class="kv">${rows}</table>`;

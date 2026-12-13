@@ -4203,3 +4203,291 @@ now reads as a first match back for `comeback`, as a live price does); deficit t
 to a second merged file and a paired measurement; `--date` still lets the
 ratings see the event's later rounds (#8); the totals path (#9). All three are
 at the top of Next steps.
+
+## Session 2026-12-12 — overnight: the second review's fixes, the restored supplement, two refits
+
+**The night.** The user went to sleep with "find flaws, improve, don't ask".
+The work list was the second flaw review (`cache/review-20261211/summary.md`,
+128 findings each checked by a skeptic, tracked from tonight as
+`docs/review-20261211.md` with a status table at its end). Everything is on
+branch `overnight-20261212`, cut from main f3a65ae; **nothing is pushed or
+merged**, which is the user's call. Method: the findings were split into
+twelve groups, each fixed in its own APFS clone (`cp -cR`, under a second,
+the git-ignored data included) on its own `fix/<label>` branch, then handed
+to a reviewer and fixed up again, then squash-merged into the night's branch
+in two waves with the gates run after each. The data was rebuilt, the chain
+run, and the result paired against what shipped. A final review of the whole
+diff (four finders, a skeptic per finding) confirmed 7 defects and refuted
+none; they were fixed in one commit and the chain ran a second time. The
+session stalled between 00:54 and 13:00 EST (the weekly usage limit reset at
+09:00), so the work ran from 13:00 into the evening.
+
+**What was done, group by group** (the squash commits name every finding):
+
+1. **Live pricing** (live-a + live-b, d129ec0). A dated price is never live:
+   an explicit `--date` on or after the newest event's start no longer
+   ignores `--round` and banks the priced match (#1, #62); dated prices use
+   the pre-event ratings whether or not something is banked (#2); one round
+   parser, so `KO`, `final`, `R1` or `' SF'` no longer default to banking
+   every round (#3); live curve inputs are computed at the event's start, as
+   `build()` computes them (#4, #11, #9, #82); the live weather is the
+   event's first day's (#8, #55, #81, #93, #122); `Book.before` has a lock
+   and an atomic write (#6, #42) and its cache is invalidated by a
+   signature (#10); the docs and the app stop saying the round is ignored
+   (#5, #35, #80, #95); news is weighed in one place (#60, #89); the
+   live-vs-build gate no longer passes by sampling luck (#20). The round now
+   decides whether a player has played at an event the log lacks (#14, in
+   part: a bye one round after the opener still reads as a first match).
+2. **The app** (app-server + app-ui, a8c555e). One tournament resolver for
+   the page and the server (#27, #17); the Totals tab prices from the call's
+   own inputs (#28, #64); rejected odds are reported and bad ones refused
+   (#30); the local server refuses cross-site POSTs and foreign Host
+   headers (#33, #72); the roster rank and "against a tour average" use the
+   model's own formula (#34, #74); the news log writes once per explicit
+   price (#41, #73); API inputs are range-checked (#43); a second ↵ and a
+   bare surname pick sensibly (#31, #32); "set as A/B" resets the slot (#29,
+   #61); the round control resets (#63); stale claims typed into the page
+   now read the fitted files (#36, #38, #39, #71, #97, #99, #106); phones,
+   ARIA and focus (#45, #46, #94); static wording on the public site (#40,
+   in part). The totals ladder shifted the games distribution by whole
+   games: fixed (#117), −0.00539 per best-of-three line (t 18.4).
+3. **Pipeline** (f6b0b39). Writers anchored to the repository (#24, #25,
+   #91); the refit chain backs up what it rewrites, skips absent odds steps
+   and always runs the gates (#90, in part: `MEASURED_DEFICIT` is still
+   copied by hand); the odds join takes a one-sided date window, a matching
+   round and one row per match (#75: the 2025 Rome final had joined the
+   Roland Garros final); venues are placed by edition, wrong roofs fixed,
+   and a new gate, `venues.py --gate` (#56; #121 in part — Almaty and São
+   Paulo stay outdoor until indoor is priced at its elevation).
+4. **Curves** (7e14d62). A match-level covariate is applied once per match
+   in the harness and in `price.py` (#65, #83, #109); `antisym` defaults to
+   the shipped set (#103); the residual cache and the odds walks load the
+   history the shipped model loads (#21, in part); `tools/curves.py
+   selftest` is a new gate; `tools/eloterm.py` measures an Elo term
+   after the curves, −0.00073 (t 2.49, week 2.35), which nothing ships (#108,
+   #66, #12, in part).
+5. **The Elo baseline** (7e11fb1). A surface-blended Elo (350/(n+5)^0.5,
+   blend 0.4, tuned on the train half), measured before and after the
+   curves (#18); the market check says what it leaves out (#84).
+6. **The workload counts every level** (acc-qc, 8455752). `matches_28d`,
+   `days_rest` and `comeback` count tour qualifying and Challenger main
+   draws dated d−28..d−1, in `build()` and live (#113). The main-tour band
+   was kept until the feed was current. #114 and #125 were measured and not
+   adopted.
+7. **Data** (data-ns0 + data-ta, be2a4ea). The page rows are kept in a
+   ledger, merged and never regenerated (#112); the Challenger filter reads
+   "CH" as a word, so six Davis Cup ties against Chile and China return
+   (#53); the id resolver reads `atp_players.csv` first (#79); tour
+   qualifying is fitted at its event's start − 1 (`load.qual_day`; #54, #68,
+   #116); **the qualifying/Challenger supplement is restored**
+   (`data/manual_qual_chall.csv`, 4,176 matches 2026-05-25..2026-12-07, 1,803
+   with full stats; `supplement_asof` / `supplement_lag` warn when it trails
+   by more than 14 days) — the old Next step 0; one data path under
+   `TENNIS_DATA` (#22); event ids from md5(date, event key) with a gate, and
+   the archive's id kept at an archive event (#16, #57, #19, #58);
+   nationality from the pages (#52); incomplete matches and one-sided ranks
+   (#59, #88). Not done: #126 (one-sided pages), the rest of #76.
+8. **The in-event update** (event-shift, d59d48c). A true posterior step,
+   `w·res/(den + prior_weight + w·pts)` (#47; the old step moved a thin
+   player by up to twice his own residual), with each residual taken against
+   `serve_probs` on the price's own surface (#49), and one bank per pricing
+   path in the walk.
+9. **Form** (acc-form, 6146be1). The tour-wide form sd is derived at each
+   refit (#48, #78); best of five takes its own `form_scale` per match
+   (#110, in part); an unrated Davis Cup player sits `unrated_dc` 0.035 below
+   the tour average on serve and on return (#50).
+10. **The first refit** (339d83f) on the merged code and the restored data,
+    and the merge verifier's one finding: the coverage table counted a
+    Challenger QF as qualifying (a7501bf).
+11. **The final review** (85f98dc): the verifier's QF finding in the
+    workload itself — `features.qc_days` left out Challenger qualifying with
+    `rnd.startswith("Q")`, which also dropped all 10,449 Challenger
+    quarter-finals (rule 40) — and seven confirmed findings: a dated knockout
+    price at an all-RR event banked the rubbers; a dated tour qualifying
+    price held its own result once qualifying moved to start − 1 (rule 41);
+    `cache_signature` left out `manual_qual_chall.csv`; `davis_cup` tested a
+    raw prefix; a live Q/LL opening round on an old `weights.json` lost its
+    anchor; `eloterm --late` held nothing back; the page computed the market
+    check's left-out count itself. Not done: the live half of the first (a
+    live knockout at an all-RR event still banks the rubbers) and a
+    qualifier's Q rounds banked in-event.
+12. **The second refit** (6dd6f4d) and the `MEASURED_DEFICIT` copy.
+13. **This docs pass**: README, `measurements.md`, the handoff, this entry,
+    the hand notes in `fitted_params.json` and the curves note, NOTICE, the
+    status table, and the doc and comment findings (#13, #51, #67, #70, #85,
+    #87, #96, #98, #100, #101, #102, #104, #107, #127).
+
+**Measured, the final state** (chain log `cache/logs/chain-20261212b.log`;
+the record with every log is `cache/overnight-20261212/measure-final.md`).
+**0.60787 on 22,484 test matches** (43,553 scorable, 21,069 train; Brier
+0.21110, accuracy 0.6566). Ladder: tour-wide 0.61340; + calibration 0.61327
+(−0.00014, t 3.04); per-player surface + form 0.60944; + in-event update
+0.60793 (−0.00151, t 5.65); + air density 0.60787 (−0.00006, t 3.23);
+calibration 1.018 per player (0.982 tour-wide), OFF (+0.00011, t −2.46).
+
+Tonight against what shipped (f3a65ae), 28,736 identical matches, tonight
+minus shipped (each cache with its own curves after them):
+
+| matches | before the curves | after the curves |
+|---|---|---|
+| all | **−0.00163** (t 6.79, week 6.90) | **−0.00175** (t 5.46, week 5.41; n 22,989) |
+| first / second half | −0.00201 (t 4.80) / −0.00125 (t 5.34) | −0.00173 (t 3.59) / −0.00177 (t 4.18) |
+| Q or LL in it | −0.00349 (t 5.38; n 6,618) | −0.00357 (t 4.19; halves t 2.59 / 3.37) |
+| 2026, second half (889) | −0.00029 (t 0.26) | −0.00065 (t 0.42) |
+| best of five | −0.00352 (t 4.21; halves t 2.75 / 3.63) | −0.00151 (t 1.78; halves t 0.21 / 2.50) |
+
+Elo on the test half (margin = Elo minus the price): same results K 20
+0.61779, +0.00992 before the curves (t 7.71; halves +0.01102 / +0.00883)
+and +0.01434 after (t 10.67; halves +0.01531 / +0.01337); surface-blended
+0.61133, +0.00346 (t 2.93; halves +0.00335 at t 1.94 / +0.00357 at t 2.21)
+and +0.00788 (t 6.42; halves +0.00764 at t 4.24 / +0.00812 at t 4.88), and
+on the train half +0.00259 (t 2.17); main tour K 16 0.62762, +0.01975 (t
+12.79) and +0.02417 (t 15.10). The model itself, 0.60787 before the curves
+and 0.60345 after (−0.00442, t 8.41).
+
+Path sweep (43,553 identical matches, test 22,484): three-stage on +0.00552
+(t −10.26), in-event off +0.00148 (t −5.58), both +0.00685 (t −11.64),
+carry-over off +0.01672 (t −13.52), no surface split +0.00346 (t −4.32).
+Curves: six, −0.00441 (0.60707 → 0.60266, folds 0.60641 / 0.59612 / 0.59946
+/ 0.60866, 4/4); x2.5 −0.00454, train-chosen −0.00448, k stays 1;
+leave-one-out matches_28d +0.00171, age +0.00084, resid_prior +0.00083,
+entry +0.00029, form_spw +0.00022, home +0.00012; re-added event_gwp
+−0.00000, event_sets_lost +0.00008. The matches_28d curve, the only one the
+final review moved: −0.03852 / −0.00994 / +0.01419 / +0.01511 / +0.00911
+(0–2 / 2–4 / 4–6 / 6–9 / 9+). Band, later half 14,431: GOOD / FAIR / LOW n
+5,894 / 8,210 / 327, surprise −0.0012 / +0.0042 / +0.0490 (earlier half
+−0.0070 / +0.0056 / +0.0138); deficit to the closing line +0.01703 /
++0.01705 / +0.05925 (FAIR − GOOD +0.00002, se 0.0049). Market check, before
+the curves: 2025 +0.01641 on 2,393 (0.62004 vs 0.60363; buckets +0.0005 /
++0.0059 / +0.0222 / +0.0420), 2024 +0.01891 on 2,516 (0.60399 vs 0.58509;
+−0.0007 / +0.0006 / +0.0209 / +0.0692). Rated players at ≥ 300 / 1,500 /
+3,000 service points 755 / 356 / 117 (were 732 / 269 / 68); tour form sd
+0.0536. Gates: nine, ALL PASS.
+
+The final review's fixes against the first refit (a7501bf), 28,856 matches:
+before the curves 0 prices differ; after them −0.00003 (t 0.56; halves t
+0.43 / 0.36; Q/LL −0.00012, t 0.97) — neutral, a correctness fix. acc-qc
+restated on the final cache: counting qualifying and Challengers against the
+main-tour count −0.00092 after the curves (t 3.95, week 3.92; halves
+−0.00107 at t 3.27 / −0.00077 at t 2.32; Q/LL −0.00202 at t 3.23) on 23,085
+matches; it was −0.00096 (t 4.20; halves t 3.43 / 2.50) on acc-qc's own
+cache with the quarter-finals dropped.
+
+**Measured on the branches, before the merge** (each paired on identical
+matches): event-shift against the old step at w 2, MIN_PTS 1500 −0.00010 (t
+2.01; halves −0.00013 / −0.00008), every player scored −0.00606 (t 6.27;
+halves t 5.94 / 2.01), pathsweep event_w 2 −0.00122 → −0.00130 (t 5.04),
+Bennani v Hanfmann P(Hanfmann) 0.064 → 0.715. acc-form: #48 at MIN_PTS 300
+train −0.00030 (t 3.31), test −0.00032 (t 3.70); #110 per match against #48
+alone, before the curves −0.00034 (t 2.09) on the walk's train half and
+−0.00041 (t 3.19) on its test half, and in the residual cache −0.00041 (t
+3.57; halves 2.75 / 2.29) before the curves and −0.00027 (t 1.91; halves
+1.12 / 1.62) after; the branch
+against main −0.00057 before (t 5.12; halves 3.74 / 3.49) and −0.00043
+after (t 3.27; halves 1.45 / 3.28); #50 on 157 rubbers −0.17861 (t 3.07) /
+−0.18404 (t 3.57). Data: the whole data change with the shipped constants,
+before the curves −0.00051 (t 5.37; halves t 3.79 / 3.84), after −0.00033
+(t 2.73), Q/LL −0.00209, most of it the re-dated qualifying (−0.00050 at t
+5.47 before, −0.00032 at t 2.77 after); the supplement's own newest months
+(2026 H2) −0.00052 before the curves, t 0.55. acc-qc: #114 (wins beyond
+points in place of `resid_prior`) −0.00073 (t 2.20), halves t 1.14 / 2.03;
+#125 −0.00001 (t 0.09). Curves: `add elo_vs_model` once −0.00073 (was
++0.00048, "hurts", applied twice); full-history residual cache before the
+curves −0.00039 (t 2.13), after −0.00003. Elo branch (22,390 matches): the
+surface Elo margin +0.00244 before the curves, +0.00648 after.
+
+**Decisions, and why.**
+
+- **The flat-optimum rule.** On the restored data the backtest first moved
+  `form_scale` 0.70 → 0.60 and switched calibration ON — a flat optimum, and
+  it cost +0.00030 after the curves. So the merge kept the chain's new value
+  of a constant only if it gained at t > 2 on both halves after the curves,
+  and pinned the shipped value otherwise. In the end nothing had to be
+  pinned: after acc-form the chain refit every constant to its shipped value
+  (`form_scale` 0.70, `form_scale_bo5` 0.50, `dens_w` 0.40, calibration
+  OFF). How flat, on the train half: best of three 0.60 0.59394, 0.70
+  0.59382, 0.85 0.59424; best of five 0.40 0.49880, 0.50 0.49872, 0.60
+  0.49935; `dens_w` 0.00–0.40 all 0.57603–0.57604 (0.40 is the grid's edge).
+- **Best of five.** The per-format scale ships on its before-the-curves
+  margin, t > 2 on both halves at the headline and in the cache; after the
+  curves it does not hold on its own (t 1.91), and against what shipped the
+  best-of-five matches read −0.00352 (t 4.21) before the curves but
+  −0.00151 (t 1.78; halves t 0.21 / 2.50) after. It was kept because the
+  value is fitted on the train half by the chain itself and the train
+  half's optimum is interior (0.50), and because the curves were refit on
+  each cache, so the after-curves pair is the noisier test; it is listed as
+  a known problem. The finding's main point — best of three is the robust
+  miscalibration (the test half wants 0.85–0.90) — stays open: three forms
+  were measured (a static slope, trailing three- and five-season scales or
+  slopes) and none held on both halves.
+- **The band.** The every-level band (qualifying and Challenger matches in
+  `matches_28d` and `comeback`) ships, because the curves read the same
+  counts and the feed is current again; acc-qc had kept the main-tour band
+  only while the supplement lagged. It sorts the surprise on both halves.
+  On the closing line GOOD and FAIR tie (+0.01703 / +0.01705); that is now a
+  known problem rather than a reason to keep the old band, whose market
+  order (0.0130 / 0.0201) was measured on a different workload.
+- **#114 and #125, not adopted.** #114 gained −0.00073 at t 2.20 overall but
+  only t 1.14 on the first half, so it fails rule 32; #125 measured
+  −0.00001 (t 0.09).
+- **#115, left open.** Its skeptic reproduced it (−0.00412 per grass match,
+  t 2.90, week 3.94) on a mini-walk and before the curves only; a
+  rating-layer change needs the full walk both ways round the curves (rule
+  33), which did not fit in the night.
+- **The 29 findings nobody had fixed.** Refuted: #23 (the feed never
+  produces the spellings) and #26 (dead code, deleted). Not worth it: #15
+  (holdout t 1.3), #111 (week t 1.25, all from `entry`), #92 (at most
+  0.00017), #120 (halves disagree), #69 (detrended form sd −0.00001, t 0.27)
+  and #86 (the cap binds 3 high and 2 low; part of a carry_cap re-sweep).
+  Open: #115, #118, #119 (totals), #123, #124, #128 (result-only matches,
+  measured results with nothing to fix in place) and #126 (not done). The
+  doc and comment items were fixed in this pass. #105 is the explainer's.
+  Two findings marked fixed by the merge are partly fixed by their own
+  commits' account and are recorded so: #21 (`backtest.py` and the walk
+  tools still start their history at 2005) and #110 (best of three).
+  Final count: fixed 100, partly 10, not adopted 2, open 7, refuted 2, not
+  worth it 6, explainer 1.
+
+**Failures and hazards.**
+
+- **The form_scale / calibration flip** above: on the new data alone the
+  chain moved two constants on a flat optimum and lost +0.00030 after the
+  curves. It did not recur once acc-form was merged, but the next refresh
+  can do it again; the flat-optimum rule is the guard.
+- **A prefix test** (rule 40) dropped 10,449 Challenger quarter-finals from
+  the workload through two refits and a merge review; the final review
+  found it. The matches_28d curve moved (−0.03851 / −0.00955 / +0.01526 /
+  +0.01357 / +0.01016 before), the price did not, and the pair is neutral.
+- **Moving a date moved two cuts** (rule 41): qualifying at start − 1 put a
+  dated qualifying price's own result inside `Book.before(start)`, and
+  `eloterm --late` stopped holding anything back.
+- **Event ids re-keyed when venues were added.** The pipeline group placed
+  Brussels, Florence and the Davis Cup Finals after the data group had
+  written its CSVs, so the rebuild re-keyed three events (an id is md5 over
+  the start and the event key). Harmless after the rebuild; an id is not
+  stable across a `VENUES` edit.
+- **Weather withdrawals.** San Diego (2021–22), Marbella and Parma (2021)
+  were withdrawn from the venue table until a networked `weather.py fetch`;
+  the night had no network.
+- **`tools/curves.py write` drops `elo_after_curves`** from
+  `fitted_params.json` every time it runs. The docs pass ran it to refresh
+  the note's template (the curves and `data/player_traits.json` came back
+  byte-identical) and put the block back unchanged; after a write that
+  changes the curves, run `python3 tools/curves.py elo`.
+
+**A correction to 2026-09-10** (review #127). "Item 7: where the missing
+stats went" says the Roland Garros 2026 stats are genuinely absent at the
+source and that Davis Cup ties have never carried stats. Neither holds. Two
+of the 127 Roland Garros rows carry full stats since the 2026-11-28 refresh,
+and the 2026-12-07 pages carry one player's serve line and the DR for 28
+more: the source published them late, after most players' pages had moved
+past the event — "not yet published", as the US Open was. Davis Cup rows
+with stats: 2016 246 of 251, 2017 239 of 253, 2018 226 of 236, 2021 123 of
+129, 2024 222 of 260; none in 2014, 2015 and 2025.
+
+**Not done, on purpose.** Nothing is pushed: branch `overnight-20261212`
+here and the site's branch of the same name are the user's to review and
+merge (Next steps 0). The explainer is refreshed by its own pass. #115 needs
+a full walk; the result-only matches (#123, #124, #128) need an imputation
+and a scored set; the Elo term (#108) needs a live Elo state — all in Next
+steps.

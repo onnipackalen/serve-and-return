@@ -44,14 +44,23 @@ Four small files hold fitted model parameters:
     tour_avg.json           tour-average serve rate by surface and era
     confidence_model.json   measured log loss per confidence band
 
-These are aggregate measurements — scalars and bucket means. They contain no
-player, no match, and no row of the source data, and they cannot be used to
-reconstruct any of it. They are published on the view that an aggregate
-statistic is not an adaptation of the database it was measured from.
+These are aggregate measurements — scalars and bucket means — with
+hand-written notes. They contain no match and no row of the source data, and
+they cannot be used to reconstruct any of it. They are not quite free of
+players: the notes in fitted_params.json name a handful (Ojakaar, Radulov,
+Sinner, Alcaraz among them) with a rating or a price, as worked examples of
+why a constant was set, the way README.md and docs/ quote named players'
+ratings as illustrations. They are published on the view that an aggregate
+statistic, or a figure quoted in prose, is not an adaptation of the database
+it was measured from.
 
-If you take a stricter view of ShareAlike than that, delete those four files;
-`python3 tennis.py fit` and `python3 tools/curves.py write` regenerate them
-from data you fetched yourself.
+If you take a stricter view of ShareAlike than that, delete those files and
+the examples. The refit chain (`sh tools/refit_chain.sh`, after
+`python3 tennis.py fit`) regenerates fitted_params.json (`python3 tennis.py
+backtest`, without the notes), fitted_curves.json (`python3 tools/curves.py
+write`) and confidence_model.json (`python3 confidence.py fit`) from data you
+fetched yourself. tour_avg.json is a one-off measurement that no command
+rewrites; the code reads it for the per-surface tour average.
 
     matchgrid.npz
     gamesgrid.json
